@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EU4 graph explorer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>EU4 graph explorer</h1>
+    <span id="status">Loading…</span>
+    <label>Snapshot <select id="snapshot" hidden title="Political state shown: one bookmark date at a time"></select></label>
+    <select id="load-more" hidden title="Load more of the dataset into the in-browser store"><option value="">Load more data…</option></select>
+  </header>
+  <main>
+    <aside id="sidebar">
+      <section>
+        <h2>Find</h2>
+        <input id="search" type="search" placeholder="Country, idea, modifier, province…" autocomplete="off" disabled>
+        <ul id="search-results"></ul>
+      </section>
+
+      <section id="selected" hidden>
+        <h2>Selected</h2>
+        <div id="selected-title"></div>
+        <div id="selected-type"></div>
+        <div id="selected-actions"></div>
+        <table id="selected-props"></table>
+      </section>
+
+      <section>
+        <h2>Questions</h2>
+        <div id="canned"></div>
+      </section>
+
+      <section>
+        <h2>SPARQL</h2>
+        <textarea id="sparql" spellcheck="false" rows="10"></textarea>
+        <div class="row">
+          <button id="run" disabled>Run</button>
+          <label><input type="checkbox" id="append"> add to graph</label>
+        </div>
+        <p class="hint">Queries see every graph except other snapshot dates' state graphs, as one default graph; <code>GRAPH ?g { … }</code> shows which file a triple came from. A result with <code>?from</code> and <code>?to</code> columns, or any <code>CONSTRUCT</code>, is drawn as a graph; everything else is shown as a table.</p>
+      </section>
+    </aside>
+
+    <div id="content">
+      <div id="graph-wrap">
+        <div id="graph"></div>
+        <div id="graph-toolbar">
+          <button id="fit">Fit</button>
+          <button id="relayout">Re-layout</button>
+          <button id="clear">Clear</button>
+        </div>
+        <div id="legend"></div>
+      </div>
+      <div id="results">
+        <div id="results-meta"></div>
+        <div id="results-table"></div>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

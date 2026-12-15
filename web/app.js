@@ -1,0 +1,927 @@
+import init, * as oxigraph from "./vendor/oxigraph/web.js";
+import cytoscape from "./vendor/cytoscape.esm.min.mjs";
+
+const ONT = "https://eu4graph.local/ontology#";
+const ID = "https://eu4graph.local/id/";
+const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label";
+
+const KIND_PREFIXES = ["country", "province", "modifier", "area", "region", "superregion", "trade_node", "religion",
+  "culture", "idea_group", "idea", "policy", "reform", "event_modifier", "static_modifier", "privilege", "event",
+  "decision", "mission", "building", "terrain", "value", "define", "casus_belli", "war_goal", "peace_treaty", "unit",
+  "bookmark"];
+// id:country/FRA is not a legal SPARQL name, so each kind of thing gets its own prefix: country:FRA
+const PREFIXES = `PREFIX ont: <${ONT}>
+PREFIX id: <${ID}>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX void: <http://rdfs.org/ns/void#>
+PREFIX attr: <https://eu4graph.local/attr#>
+${KIND_PREFIXES.map((k) => `PREFIX ${k.replace(/_/g, "-")}: <${ID}${k}/>`).join("\n")}
+`;
+
+const TYPE_COLOURS = {
+  Country: "#2f5d8a",
+  Province: "#9aa3ad",
+  Area: "#c3b9a8",
+  Region: "#a8987c",
+  SuperRegion: "#8c7a5b",
+  TradeNode: "#4c9f9a",
+  ModifierKey: "#d99a1e",
+  IdeaGroup: "#3f8f6b",
+  Idea: "#6cbf98",
+  Policy: "#b5527a",
+  Technology: "#2e8c9a",
+  GovernmentReform: "#5b6fb5",
+  EventModifier: "#c8553d",
+  StaticModifier: "#8f3b2a",
+  EstatePrivilege: "#9c6ade",
+  ModifierSource: "#e07b91",
+  Religion: "#d4b13f",
+  Culture: "#a3c46c",
+  Event: "#6b7280",
+  EventOption: "#8b93a0",
+  Decision: "#4f6d8f",
+  Mission: "#7a5c3e",
+  ScriptedEffect: "#a0a0a0",
+  DerivedValue: "#1f7a4d",
+  Define: "#7d7f3a",
+  WikiFormula: "#5a8f2f",
+};
+const TYPE_LABELS = {
+  ModifierKey: "Modifier key",
+  IdeaGroup: "Idea group",
+  GovernmentReform: "Government reform",
+  EventModifier: "Event modifier",
+  StaticModifier: "Static modifier",
+  EstatePrivilege: "Estate privilege",
+  ModifierSource: "Other modifier source",
+  SuperRegion: "Super-region",
+  TradeNode: "Trade node",
+  EventOption: "Event option",
+  ScriptedEffect: "Scripted effect",
+  DerivedValue: "Derived value",
+  WikiFormula: "Wiki formula",
+  CasusBelli: "Casus belli",
+  WarGoal: "War goal",
+  PeaceTreaty: "Peace treaty",
+};
+// classes that only say "this is some kind of X"; a more specific type wins when present
+const GENERIC_TYPES = new Set(["ModifierSource", "ScriptObject"]);
+
+const $ = (id) => document.getElementById(id);
+const local = (iri) => iri.replace(ONT, "").replace(ID, "");
+const typeName = (t) => TYPE_LABELS[t] || t;
+
+let store;
+let cy;
+const meta = new Map(); // iri -> {label, type, colour}
+let searchIndex = [];
+let selected = null;
+
+// ------------------------------------------------------------------ queries
+// Two backends with the same interface:
+//  - local: the files are loaded into Oxigraph running in the page (WASM); queries see what has been loaded
+//  - remote: a SPARQL endpoint holding the whole dataset (config.json {"endpoint": ...}, or ?endpoint=...)
+// Both return a boolean (ASK), an array of Map(var -> term) (SELECT), or an array of quads (CONSTRUCT),
+// with terms shaped like Oxigraph's: {termType, value, datatype: {value}, language}.
+let remote = null; // {endpoint, graphs: [all graph IRIs], triples}
+const ROW_LIMIT = 5000;
+
+async function q(text) {
+  return remote ? remoteQuery(PREFIXES + text) : store.query(PREFIXES + text, { use_default_graph_as_union: true });
+}
+
+// The dataset a remote query sees: every graph except the state graphs of other snapshot dates.
+function defaultGraphs() {
+  return remote.graphs.filter((g) => !g.startsWith(GRAPH + "state-") || g === `${GRAPH}state-${currentSnapshot}`);
+}
+
+function toTerm(b) {
+  if (b.type === "uri") return { termType: "NamedNode", value: b.value };
+  if (b.type === "bnode") return { termType: "BlankNode", value: b.value };
+  return {
+    termType: "Literal",
+    value: b.value,
+    language: b["xml:lang"] || "",
+    datatype: { value: b.datatype || (b["xml:lang"] ? "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" : "http://www.w3.org/2001/XMLSchema#string") },
+  };
+}
+
+const NT_TERM = /<([^>]*)>|_:(\S+)|"((?:[^"\\]|\\.)*)"(?:@([A-Za-z0-9-]+)|\^\^<([^>]*)>)?/g;
+const unescapeNt = (x) => x.replace(/\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)/g, (_, e) =>
+  e.length > 1 ? String.fromCodePoint(parseInt(e.slice(1), 16)) : ({ n: "\n", t: "\t", r: "\r", b: "\b", f: "\f" }[e] ?? e));
+
+function parseNTriples(text) {
+  const quads = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    const terms = [];
+    for (const m of line.matchAll(NT_TERM)) {
+      if (m[1] !== undefined) terms.push({ termType: "NamedNode", value: m[1] });
+      else if (m[2] !== undefined) terms.push({ termType: "BlankNode", value: m[2] });
+      else terms.push({ termType: "Literal", value: unescapeNt(m[3]), language: m[4] || "", datatype: { value: m[5] || "http://www.w3.org/2001/XMLSchema#string" } });
+      if (terms.length === 3) break;
+    }
+    if (terms.length === 3) quads.push({ subject: terms[0], predicate: terms[1], object: terms[2] });
+  }
+  return quads;
+}
+
+async function remoteQuery(text, graphs = defaultGraphs()) {
+  const body = new URLSearchParams();
+  body.append("query", text);
+  for (const g of graphs) body.append("default-graph-uri", g);
+  for (const g of remote.graphs) body.append("named-graph-uri", g);
+  const r = await fetch(remote.endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/sparql-results+json, application/n-triples;q=0.9",
+    },
+    body,
+  });
+  if (!r.ok) throw new Error(`The SPARQL server answered ${r.status}: ${(await r.text()).slice(0, 400)}`);
+  const type = r.headers.get("content-type") || "";
+  if (type.includes("json")) {
+    const j = await r.json();
+    if ("boolean" in j) return j.boolean;
+    return j.results.bindings.map((b) => new Map(Object.entries(b).map(([k, v]) => [k, toTerm(v)])));
+  }
+  return parseNTriples(await r.text());
+}
+
+function formatValue(term) {
+  if (!term) return "";
+  if (term.termType !== "Literal") return local(term.value);
+  const dt = term.datatype?.value || "";
+  if (dt.endsWith("#boolean")) return term.value === "true" ? "yes" : "no";
+  if (dt.endsWith("#decimal") || dt.endsWith("#integer") || dt.endsWith("#double")) {
+    const n = Number(term.value);
+    return n > 0 && !dt.endsWith("#integer") ? `+${term.value}` : term.value;
+  }
+  return term.value;
+}
+
+async function hydrate(iris) {
+  const missing = [...new Set(iris)].filter((i) => !meta.has(i));
+  for (let i = 0; i < missing.length; i += 400) {
+    const values = missing.slice(i, i + 400).map((x) => `<${x}>`).join(" ");
+    const rows = await q(`SELECT ?s ?label ?key ?arg ?scope ?type ?colour ?src WHERE {
+      VALUES ?s { ${values} }
+      OPTIONAL { ?s rdfs:label ?label }
+      OPTIONAL { ?s ont:key ?key }
+      OPTIONAL { ?s ont:argument ?arg }
+      OPTIONAL { ?s ont:scopeKey ?scope }
+      OPTIONAL { ?s a ?type FILTER(STRSTARTS(STR(?type), STR(ont:))) }
+      OPTIONAL { ?s ont:colour ?colour }
+      OPTIONAL { ?s a ont:ModifierSource BIND(true AS ?src) }
+    }`);
+    for (const r of rows) {
+      const s = r.get("s").value;
+      const m = meta.get(s) || {};
+      m.label = m.label || r.get("label")?.value;
+      m.key = m.key || r.get("key")?.value;
+      m.arg = m.arg || r.get("arg")?.value;
+      m.scope = m.scope || r.get("scope")?.value;
+      const t = r.get("type") ? local(r.get("type").value) : undefined;
+      if (t && (!m.type || (GENERIC_TYPES.has(m.type) && !GENERIC_TYPES.has(t)))) m.type = t;
+      m.colour = m.colour || r.get("colour")?.value;
+      m.isSource = m.isSource || !!r.get("src");
+      meta.set(s, m);
+    }
+    for (const s of missing.slice(i, i + 400)) {
+      if (!meta.has(s)) meta.set(s, {});
+    }
+  }
+}
+
+// unlabelled things (condition-tree nodes, grants) fall back to their script key, then their class
+const UNLABELLED_BY_TYPE = new Set(["And", "Or", "Not", "Nor", "Nand", "AtLeastN", "ScopeChange", "ModifierGrant",
+  "ModifierBlock", "ScriptedGrant", "EventTrigger", "ValueEffect", "Condition"]);
+const labelOf = (iri) => {
+  const m = meta.get(iri) || {};
+  if (m.label) return m.label;
+  if (m.type === "TriggerCall" && m.key) return m.arg !== undefined ? `${m.key} = ${m.arg}` : m.key;
+  if (m.type === "ScopeChange" && m.scope) return `${m.scope} = { … }`;
+  if (m.key) return m.key;
+  if (UNLABELLED_BY_TYPE.has(m.type)) return typeName(m.type);
+  return local(iri).split("/").pop();
+};
+
+// ------------------------------------------------------------------ graph
+function setupGraph() {
+  cy = cytoscape({
+    container: $("graph"),
+    style: [
+      {
+        selector: "node",
+        style: {
+          label: "data(label)",
+          "font-size": 12,
+          "text-valign": "bottom",
+          "text-margin-y": 3,
+          "text-wrap": "ellipsis",
+          "text-max-width": 120,
+          color: "#1f2328",
+          "text-outline-color": "#f6f5f2",
+          "text-outline-width": 2,
+          width: 18,
+          height: 18,
+          "background-color": "data(colour)",
+          "border-width": 1,
+          "border-color": "#ffffff",
+        },
+      },
+      { selector: 'node[type = "ModifierKey"]', style: { shape: "diamond", width: 22, height: 22 } },
+      { selector: 'node[type = "DerivedValue"]', style: { shape: "hexagon", width: 28, height: 28, "font-weight": "bold" } },
+      { selector: 'node[type = "Country"]', style: { shape: "round-rectangle", width: 26, height: 20, "border-color": "#1f2328" } },
+      { selector: 'node[type = "Province"]', style: { width: 12, height: 12 } },
+      { selector: "node:selected", style: { "border-width": 3, "border-color": "#1f2328" } },
+      {
+        selector: "edge",
+        style: {
+          width: 1.2,
+          "line-color": "#c9c6bf",
+          "target-arrow-color": "#c9c6bf",
+          "target-arrow-shape": "triangle",
+          "arrow-scale": 0.7,
+          "curve-style": "bezier",
+          label: "data(label)",
+          "font-size": 9,
+          color: "#6b7280",
+          "text-rotation": "autorotate",
+          "text-background-color": "#f6f5f2",
+          "text-background-opacity": 1,
+          "text-background-padding": 1,
+        },
+      },
+      { selector: "edge.grant", style: { "line-color": "#e8c37a", "target-arrow-color": "#e8c37a", color: "#8a5d00" } },
+    ],
+  });
+  cy.on("tap", "node", (e) => select(e.target.id()).catch(showError));
+  cy.on("dbltap", "node", (e) => expand(e.target.id()));
+  $("fit").onclick = () => cy.fit(undefined, 30);
+  $("relayout").onclick = () => layout();
+  $("clear").onclick = () => cy.elements().remove();
+
+  $("legend").innerHTML = Object.entries(TYPE_COLOURS)
+    .filter(([t]) => t !== "TechAheadOfTime")
+    .map(([t, c]) => `<span style="--c:${c}">${typeName(t)}</span>`)
+    .join("");
+}
+
+function layout() {
+  const n = cy.nodes().length;
+  cy.layout({
+    name: "cose",
+    animate: false,
+    nodeDimensionsIncludeLabels: true,
+    nodeRepulsion: () => (n > 150 ? 12000 : 30000),
+    idealEdgeLength: () => (n > 150 ? 40 : 70),
+    nodeOverlap: 20,
+    componentSpacing: 80,
+    gravity: 0.4,
+    numIter: 2000,
+    padding: 30,
+    randomize: true,
+    stop: () => {
+      cy.fit(undefined, 30);
+      if (cy.zoom() > 1.6) {
+        cy.zoom(1.6);
+        cy.center();
+      }
+    },
+  }).run();
+}
+
+async function addEdges(edges, { append }) {
+  const iris = edges.flatMap((e) => [e.from, e.to]);
+  await hydrate(iris);
+  if (!append) cy.elements().remove();
+  const els = [];
+  for (const iri of new Set(iris)) {
+    if (cy.getElementById(iri).nonempty()) continue;
+    const m = meta.get(iri) || {};
+    els.push({
+      group: "nodes",
+      data: {
+        id: iri,
+        label: labelOf(iri),
+        type: m.type || "",
+        colour: (m.type === "Country" && m.colour) || TYPE_COLOURS[m.type] || (m.isSource ? TYPE_COLOURS.ModifierSource : "#b8b8b8"),
+      },
+    });
+  }
+  for (const e of edges) {
+    const id = `${e.from}|${e.label}|${e.to}`;
+    if (cy.getElementById(id).nonempty()) continue;
+    els.push({ group: "edges", data: { id, source: e.from, target: e.to, label: e.label }, classes: e.grant ? "grant" : "" });
+  }
+  cy.add(els);
+  layout();
+}
+
+function rowsToEdges(rows) {
+  const edges = [];
+  for (const r of rows) {
+    const from = r.get("from");
+    const to = r.get("to");
+    if (!from || !to || from.termType !== "NamedNode" || to.termType !== "NamedNode") continue;
+    const edge = r.get("edge");
+    const isGrant = edge && edge.termType === "Literal";
+    edges.push({ from: from.value, to: to.value, label: edge ? formatValue(edge) : "", grant: isGrant });
+  }
+  return edges;
+}
+
+function quadsToEdges(quads) {
+  return quads
+    .filter((x) => x.object.termType === "NamedNode" && x.predicate.value !== RDF_TYPE)
+    .map((x) => ({ from: x.subject.value, to: x.object.value, label: local(x.predicate.value) }));
+}
+
+// The neighbourhood of a node, with modifier grants collapsed into
+// source -[value]-> modifier key edges.
+function neighbourhoodQuery(iri) {
+  return `SELECT ?from ?edge ?to WHERE {
+  {
+    BIND(<${iri}> AS ?from)
+    <${iri}> ont:grants ?g . ?g ont:modifier ?to ; ont:value ?edge .
+  } UNION {
+    BIND(<${iri}> AS ?to)
+    ?from ont:grants ?g . ?g ont:modifier <${iri}> ; ont:value ?edge .
+  } UNION {
+    BIND(<${iri}> AS ?from)
+    <${iri}> ?edge ?to .
+    FILTER(isIRI(?to) && ?edge NOT IN (rdf:type, ont:grants, ont:affects))
+  } UNION {
+    BIND(<${iri}> AS ?to)
+    ?from ?edge <${iri}> .
+    FILTER(?edge NOT IN (rdf:type, ont:grants, ont:affects, ont:modifier))
+  }
+} LIMIT 250`;
+}
+
+async function expand(iri) {
+  await run(neighbourhoodQuery(iri), { append: true, quiet: true });
+  await select(iri);
+}
+
+// ------------------------------------------------------------------ selection
+async function select(iri) {
+  selected = iri;
+  await hydrate([iri]);
+  const m = meta.get(iri) || {};
+  $("selected").hidden = false;
+  $("selected-title").textContent = labelOf(iri);
+  $("selected-type").textContent = `${typeName(m.type || "Resource")} · ${local(iri)}`;
+
+  const actions = $("selected-actions");
+  actions.innerHTML = "";
+  const btn = (text, fn) => {
+    const b = document.createElement("button");
+    b.textContent = text;
+    b.onclick = fn;
+    actions.append(b);
+  };
+  btn("Expand", () => expand(iri).catch(showError));
+  btn("Show alone", () => run(neighbourhoodQuery(iri), { append: false, quiet: true }));
+  for (const c of CANNED.filter((c) => c.needs && [].concat(c.needs).some((n) => n === m.type || n === "*"))) btn(c.short, () => runCanned(c, iri));
+
+  const rows = await q(`SELECT ?p ?o WHERE { <${iri}> ?p ?o FILTER(?p != rdf:type) } ORDER BY ?p LIMIT 200`);
+  await hydrate(rows.filter((r) => r.get("o").termType === "NamedNode").map((r) => r.get("o").value));
+  const tbody = $("selected-props");
+  tbody.innerHTML = "";
+  for (const r of rows) {
+    const p = r.get("p").value;
+    const o = r.get("o");
+    if (p === RDFS_LABEL) continue;
+    const tr = tbody.insertRow();
+    tr.insertCell().textContent = p.startsWith(ONT) ? local(p) : p.split(/[#/]/).pop();
+    const cell = tr.insertCell();
+    if (o.termType === "NamedNode") cell.append(iriLink(o.value));
+    else cell.textContent = formatValue(o);
+  }
+  if (cy.getElementById(iri).nonempty()) {
+    cy.$(":selected").unselect();
+    cy.getElementById(iri).select();
+  }
+}
+
+function iriLink(iri) {
+  const a = document.createElement("a");
+  a.className = "iri";
+  a.textContent = labelOf(iri);
+  a.title = iri;
+  a.onclick = () => {
+    if (cy.getElementById(iri).empty()) expand(iri).catch(showError);
+    else select(iri).catch(showError);
+  };
+  return a;
+}
+
+// ------------------------------------------------------------------ canned questions
+const DEFAULTS = {
+  ModifierKey: ID + "modifier/global_tax_modifier",
+  Country: ID + "country/FRA",
+  EventModifier: ID + "event_modifier/thriving_arms_industry",
+  DerivedValue: ID + "value/provincial_tax_income",
+  Event: ID + "event/flavor_fra.115",
+  Decision: ID + "decision/british_nation",
+};
+
+const CANNED = [
+  {
+    title: "Country: neighbours and ideas",
+    short: "Neighbours & ideas",
+    desc: "Bordering countries on the snapshot date, national ideas, and the modifiers they grant",
+    needs: "Country",
+    query: (x) => `SELECT ?from ?edge ?to WHERE {
+  { BIND(<${x}> AS ?from) <${x}> ont:bordersCountry ?to . BIND(ont:bordersCountry AS ?edge) }
+  UNION { ?grp a ont:IdeaGroup ; ont:national true ; ont:condition/ont:references <${x}> .
+          BIND(?grp AS ?from) BIND(<${x}> AS ?to) BIND(ont:condition AS ?edge) }
+  UNION { ?grp a ont:IdeaGroup ; ont:national true ; ont:condition/ont:references <${x}> .
+          ?from ont:partOf ?grp . BIND(?grp AS ?to) BIND(ont:partOf AS ?edge) }
+  UNION { ?grp a ont:IdeaGroup ; ont:national true ; ont:condition/ont:references <${x}> .
+          ?from ont:partOf ?grp ; ont:grants ?g . ?g ont:modifier ?to ; ont:value ?edge . }
+}`,
+  },
+  {
+    title: "What grants a modifier?",
+    short: "What grants this?",
+    desc: "Every definition granting the selected modifier key, with values",
+    needs: "ModifierKey",
+    query: (x) => `SELECT ?from ?edge ?to WHERE {
+  ?from ont:grants ?g . ?g ont:modifier <${x}> ; ont:value ?edge .
+  BIND(<${x}> AS ?to)
+} LIMIT 400`,
+  },
+  {
+    title: "Modifier sources ranked",
+    short: "Rank sources",
+    desc: "Table of the selected modifier key's sources, largest value first, with the kind of source",
+    needs: "ModifierKey",
+    query: (x) => `SELECT ?source ?kind ?value WHERE {
+  ?source ont:grants ?g ; ont:sourceKind ?kind . ?g ont:modifier <${x}> ; ont:value ?value .
+  FILTER(isNumeric(?value))
+} ORDER BY DESC(?value) LIMIT 300`,
+  },
+  {
+    title: "What applies a named modifier?",
+    short: "What applies this?",
+    desc: "Events, decisions, missions, and other script that add the selected event modifier (needs scripted grants loaded)",
+    needs: "EventModifier",
+    query: (x) => `SELECT ?from ?edge ?to WHERE {
+  { ?sg ont:appliesModifier <${x}> ; ont:grantedBy ?from ; ont:effect ?e .
+    OPTIONAL { ?sg ont:duration ?d }
+    BIND(<${x}> AS ?to) BIND(IF(BOUND(?d), CONCAT(?e, " ", STR(?d), "d"), ?e) AS ?edge) }
+  UNION { ?sg ont:appliesModifier <${x}> ; ont:grantedBy ?opt . ?opt ont:partOf ?from0 .
+          BIND(?opt AS ?from) BIND(?from0 AS ?to) BIND(ont:partOf AS ?edge) }
+} LIMIT 300`,
+  },
+  {
+    title: "Conditions that mention the selection",
+    short: "Mentioned in conditions",
+    desc: "Modifier sources whose conditions reference the selected entity (e.g. a religion, idea group, or country)",
+    needs: "*",
+    query: (x) => `SELECT ?source ?kind ?role ?negated WHERE {
+  { ?c ont:references <${x}> BIND(false AS ?negated) } UNION { ?c ont:referencesNegated <${x}> BIND(true AS ?negated) }
+  ?c ont:role ?role .
+  { ?source ont:condition ?c } UNION { ?blk ont:condition ?c ; ont:inSource ?source }
+  OPTIONAL { ?source ont:sourceKind ?kind }
+} LIMIT 500`,
+  },
+  {
+    title: "Country: national idea totals",
+    short: "Idea totals",
+    desc: "Sum of each modifier across the selected country's national ideas",
+    needs: "Country",
+    query: (x) => `SELECT ?modifier (SUM(?v) AS ?total) (COUNT(?g) AS ?grants) WHERE {
+  ?grp a ont:IdeaGroup ; ont:national true ; ont:condition/ont:references <${x}> .
+  ?idea ont:partOf ?grp ; ont:grants ?g .
+  ?g ont:modifier ?modifier ; ont:value ?v .
+  FILTER(isNumeric(?v))
+} GROUP BY ?modifier ORDER BY DESC(?total)`,
+  },
+  {
+    title: "Country: provinces on the snapshot date",
+    short: "Provinces",
+    desc: "Provinces owned on the snapshot date and how they connect",
+    needs: "Country",
+    query: (x) => `SELECT ?from ?edge ?to WHERE {
+  { ?from ont:owner <${x}> . BIND(<${x}> AS ?to) BIND(ont:owner AS ?edge) }
+  UNION { ?from ont:owner <${x}> ; ont:adjacentTo ?to . ?to ont:owner <${x}> . BIND(ont:adjacentTo AS ?edge) FILTER(STR(?from) < STR(?to)) }
+}`,
+  },
+  {
+    title: "Subjects and alliances",
+    desc: "Every overlord-subject relation and alliance on the snapshot date",
+    query: () => `SELECT ?from ?edge ?to WHERE {
+  { ?r a ont:SubjectRelation ; ont:overlord ?from ; ont:subject ?to ; ont:subjectType ?edge }
+  UNION { ?from ont:alliedWith ?to . FILTER(STR(?from) < STR(?to)) BIND(ont:alliedWith AS ?edge) }
+}`,
+  },
+  {
+    title: "How is a value computed?",
+    short: "Depends on",
+    desc: "A derived value (tax income, maximum manpower, coring cost, ...) and everything it is computed from, two levels deep",
+    needs: "DerivedValue",
+    query: (x) => `SELECT ?from ?edge ?to WHERE {
+  { <${x}> ont:dependsOn ?to . BIND(<${x}> AS ?from) BIND(ont:dependsOn AS ?edge) }
+  UNION { <${x}> ont:dependsOn ?from . ?from ont:dependsOn ?to . BIND(ont:dependsOn AS ?edge) }
+}`,
+  },
+  {
+    title: "Which computed values does a modifier feed?",
+    short: "Feeds values",
+    desc: "Derived values that the selected modifier key, define, or value enters, with their formulas",
+    needs: "ModifierKey",
+    query: (x) => `SELECT ?value ?formula ?source WHERE {
+  ?v ont:dependsOn+ <${x}> ; rdfs:label ?value ; ont:formulaText ?formula . OPTIONAL { ?v ont:source ?source }
+}`,
+  },
+  {
+    title: "Event chain",
+    short: "Event chain",
+    desc: "Events the selected event's options trigger, and what triggers it (needs scripted grants loaded)",
+    needs: "Event",
+    query: (x) => `SELECT DISTINCT ?from ?edge ?to WHERE {
+  { ?opt ont:partOf <${x}> ; ont:triggersEvent ?to . BIND(<${x}> AS ?from) BIND(ont:triggersEvent AS ?edge) }
+  UNION { ?src ont:triggersEvent <${x}> . OPTIONAL { ?src ont:partOf ?ev } BIND(COALESCE(?ev, ?src) AS ?from) BIND(<${x}> AS ?to) BIND(ont:triggersEvent AS ?edge) }
+  UNION { ?t ont:triggeredBy ?from ; ont:event <${x}> . BIND(<${x}> AS ?to) BIND(ont:triggersEvent AS ?edge) }
+} LIMIT 300`,
+  },
+  {
+    title: "Condition logic",
+    short: "Conditions",
+    desc: "The selected decision's, event's, mission's, or idea group's conditions as logic trees (AND/OR/NOT, scope changes, trigger calls)",
+    needs: ["Decision", "Event", "EventOption", "Mission", "MissionSeries", "IdeaGroup", "Policy", "GovernmentReform", "EstatePrivilege", "CasusBelli", "WarGoal", "DiplomaticAction"],
+    query: (x) => `SELECT ?from ?edge ?to WHERE {
+  { <${x}> ont:condition ?to . BIND(<${x}> AS ?from) BIND(ont:condition AS ?edge) }
+  UNION { <${x}> ont:condition ?from . ?from ont:root ?to . BIND(ont:root AS ?edge) }
+  UNION { <${x}> ont:condition/ont:root/ont:operand* ?from . ?from ont:operand ?to . BIND(ont:operand AS ?edge) }
+  UNION { <${x}> ont:condition/ont:root/ont:operand* ?from . ?from ont:argumentRef ?to . BIND(ont:argumentRef AS ?edge) }
+} LIMIT 800`,
+  },
+  {
+    title: "Trade network",
+    desc: "Trade nodes and the downstream flows between them",
+    query: () => `SELECT ?from ?edge ?to WHERE { ?from ont:flowsTo ?to . BIND(ont:flowsTo AS ?edge) }`,
+  },
+  {
+    title: "Most-used modifier keys",
+    desc: "Which modifier keys appear in the most grants",
+    query: () => `SELECT ?modifier (COUNT(?g) AS ?grants) WHERE {
+  ?g ont:modifier ?modifier .
+} GROUP BY ?modifier ORDER BY DESC(?grants) LIMIT 100`,
+  },
+  {
+    title: "Modifier sources by kind",
+    desc: "How many definitions of each kind grant modifiers",
+    query: () => `SELECT ?kind (COUNT(DISTINCT ?s) AS ?sources) (COUNT(?g) AS ?grants) WHERE {
+  ?s ont:grants ?g ; ont:sourceKind ?kind .
+} GROUP BY ?kind ORDER BY DESC(?grants)`,
+  },
+  {
+    title: "Dataset summary",
+    desc: "Triples per named graph, and where the data came from",
+    query: () => `SELECT ?graph (COUNT(*) AS ?triples) WHERE { GRAPH ?graph { ?s ?p ?o } } GROUP BY ?graph ORDER BY DESC(?triples)`,
+  },
+];
+
+function runCanned(c, iri) {
+  let target = iri;
+  if (c.needs && !target) {
+    if (c.needs === "*") target = selected || ID + "religion/catholic";
+    else {
+      const needs = [].concat(c.needs);
+      target = selected && needs.includes(meta.get(selected)?.type) ? selected : DEFAULTS[needs[0]];
+    }
+  }
+  const text = c.query(target);
+  $("sparql").value = PREFIXES + "\n" + text;
+  return run(text, { append: false });
+}
+
+function setupCanned() {
+  const box = $("canned");
+  for (const c of CANNED) {
+    const b = document.createElement("button");
+    const first = [].concat(c.needs || [])[0];
+    const uses = c.needs === "*" ? " — uses the selection" : first ? ` — uses the selected ${[].concat(c.needs).length > 1 ? "item" : typeName(first).toLowerCase()}, or a default` : "";
+    b.innerHTML = `${c.title}<small>${c.desc}${uses}</small>`;
+    b.onclick = () => runCanned(c);
+    box.append(b);
+  }
+}
+
+// ------------------------------------------------------------------ running queries
+function showError(e) {
+  const metaEl = $("results-meta");
+  metaEl.classList.add("error");
+  metaEl.textContent = String(e.message || e);
+  console.error(e);
+}
+
+async function run(text, { append = false, quiet = false } = {}) {
+  const metaEl = $("results-meta");
+  metaEl.classList.remove("error");
+  metaEl.textContent = "Running…";
+  const t0 = performance.now();
+  let res;
+  // the editor may already contain the prefixes; strip ours to avoid duplicates
+  let body = text.startsWith(PREFIXES) ? text.slice(PREFIXES.length) : text;
+  // a remote query without a LIMIT could return the whole dataset; cap it
+  const capped = remote && !/\blimit\b/i.test(body) && !/^\s*(prefix\s+\S+\s*<[^>]*>\s*)*ask\b/i.test(body);
+  if (capped) body += `\nLIMIT ${ROW_LIMIT}`;
+  try {
+    res = await q(body);
+  } catch (e) {
+    showError(e);
+    return;
+  }
+  const ms = Math.round(performance.now() - t0);
+  const capNote = capped && Array.isArray(res) && res.length >= ROW_LIMIT ? ` · capped at ${ROW_LIMIT}; add your own LIMIT to change it` : "";
+
+  if (typeof res === "boolean") {
+    metaEl.textContent = `ASK → ${res} (${ms} ms)`;
+    $("results-table").innerHTML = "";
+    return;
+  }
+  if (res.length && res[0].subject) {
+    const edges = quadsToEdges(res);
+    await addEdges(edges, { append });
+    metaEl.textContent = `${res.length} triples, ${edges.length} drawn as edges (${ms} ms)${capNote}`;
+    $("results-table").innerHTML = "";
+    return;
+  }
+  const vars = [...new Set(res.flatMap((r) => [...r.keys()]))];
+  if (vars.includes("from") && vars.includes("to")) {
+    const edges = rowsToEdges(res);
+    await addEdges(edges, { append });
+    metaEl.textContent = `${edges.length} edges, ${cy.nodes().length} nodes on screen (${ms} ms)${capNote}`;
+    if (res.length >= 250 && quiet) metaEl.textContent += " · neighbourhood truncated at 250 edges";
+    if (quiet) $("results-table").innerHTML = "";
+  } else {
+    metaEl.textContent = `${res.length} rows (${ms} ms)${capNote}`;
+  }
+  if (!quiet) await renderTable(vars, res);
+}
+
+async function renderTable(vars, rows) {
+  await hydrate(rows.flatMap((r) => [...r.values()].filter((t) => t.termType === "NamedNode").map((t) => t.value)));
+  const table = document.createElement("table");
+  const head = table.createTHead().insertRow();
+  for (const v of vars) {
+    const th = document.createElement("th");
+    th.textContent = v;
+    head.append(th);
+  }
+  const body = table.createTBody();
+  for (const r of rows.slice(0, 2000)) {
+    const tr = body.insertRow();
+    for (const v of vars) {
+      const cell = tr.insertCell();
+      const t = r.get(v);
+      if (!t) continue;
+      if (t.termType === "NamedNode") cell.append(iriLink(t.value));
+      else cell.textContent = formatValue(t);
+    }
+  }
+  $("results-table").innerHTML = "";
+  $("results-table").append(table);
+}
+
+// ------------------------------------------------------------------ search
+// lower ranks sort first among equally good matches
+const TYPE_RANK = ["Country", "Province", "ModifierKey", "IdeaGroup", "Area", "Region", "SuperRegion", "TradeNode",
+  "Religion", "Culture"];
+const rankOf = (t) => (TYPE_RANK.includes(t) ? TYPE_RANK.indexOf(t) : TYPE_RANK.length);
+
+function setSearchIndex(entries) {
+  searchIndex = entries.map((x) => {
+    const m = meta.get(x.iri) || {};
+    meta.set(x.iri, { ...m, label: x.label, type: x.type });
+    return { ...x, hay: `${x.label} ${local(x.iri)}`.toLowerCase() };
+  });
+}
+
+// remote mode: the builder's search.json lists every labelled entity
+async function loadSearchJson() {
+  const r = await fetch("data/search.json");
+  if (!r.ok) throw new Error(`data/search.json: HTTP ${r.status}`);
+  const j = await r.json();
+  setSearchIndex(j.items.map(([path, label, t]) => ({ iri: j.base + path, label, type: j.types[t] })));
+}
+
+async function buildSearchIndex() {
+  if (remote) return;
+  const rows = await q(`SELECT ?s ?label ?type WHERE {
+    ?s rdfs:label ?label ; a ?type .
+    FILTER(STRSTARTS(STR(?s), STR(id:)) && STRSTARTS(STR(?type), STR(ont:)))
+  }`);
+  const byIri = new Map();
+  for (const r of rows) {
+    const iri = r.get("s").value;
+    const type = local(r.get("type").value);
+    const prev = byIri.get(iri);
+    // one entry per thing, with its most specific type
+    if (!prev || (GENERIC_TYPES.has(prev.type) && !GENERIC_TYPES.has(type))) {
+      byIri.set(iri, { iri, label: r.get("label").value, type });
+    }
+  }
+  setSearchIndex([...byIri.values()]);
+}
+
+function setupSearch() {
+  const input = $("search");
+  const list = $("search-results");
+  input.disabled = false;
+  input.oninput = () => {
+    const term = input.value.trim().toLowerCase();
+    list.innerHTML = "";
+    if (term.length < 2) return;
+    const hits = searchIndex
+      .filter((x) => x.hay.includes(term))
+      .sort((a, b) => (b.label.toLowerCase().startsWith(term) - a.label.toLowerCase().startsWith(term))
+        || a.label.length - b.label.length || rankOf(a.type) - rankOf(b.type))
+      .slice(0, 40);
+    for (const h of hits) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span></span><span class="kind"></span>`;
+      li.children[0].textContent = h.label;
+      li.children[1].textContent = typeName(h.type);
+      li.onclick = async () => {
+        try {
+          await run(neighbourhoodQuery(h.iri), { append: false, quiet: true });
+          await select(h.iri);
+        } catch (e) {
+          showError(e);
+        }
+      };
+      list.append(li);
+    }
+  };
+}
+
+// ------------------------------------------------------------------ boot
+const GRAPH = "https://eu4graph.local/graph/";
+const CORE_FILES = ["ontology", "modifiers", "geography", "formulas", "defines", "dataset"];
+// loaded on request; sizes are rough, for the 1.37 build
+const OPTIONAL_FILES = [
+  ["scripted-grants", "Events, decisions, missions: modifier grants, event chains, value effects (~45 MB)"],
+  ["mechanics", "Units, casus belli, war goals, peace treaties, rebels, diplomatic actions (~4 MB)"],
+  ["text", "Descriptions from localisation (~3 MB)"],
+  ["condition-trees", "Full logic of every condition (~100 MB; slow)"],
+];
+let currentSnapshot = null;
+let baseStatus = "";
+
+function updateStatus() {
+  const size = remote ? `${remote.triples.toLocaleString()} triples on the server` : `${store.size.toLocaleString()} triples loaded`;
+  $("status").textContent = `${size} · ${currentSnapshot ? `state on ${currentSnapshot} · ` : ""}${baseStatus}`;
+}
+
+async function loadFile(name) {
+  const status = $("status");
+  status.textContent = `Downloading ${name}.ttl…`;
+  const r = await fetch(`data/${name}.ttl`);
+  if (!r.ok) throw new Error(`data/${name}.ttl: HTTP ${r.status}`);
+  const text = await r.text();
+  status.textContent = `Loading ${name}.ttl (${(text.length / 1e6).toFixed(0)} MB)…`;
+  await new Promise((res) => setTimeout(res, 0)); // let the status repaint before the parse blocks
+  store.load(text, { format: "text/turtle", to_graph_name: oxigraph.namedNode(GRAPH + name) });
+}
+
+async function datasetInfo() {
+  const rows = await q(`PREFIX prov: <http://www.w3.org/ns/prov#>
+    SELECT ?version ?snapshot ?wiki WHERE {
+      OPTIONAL { ?d ont:gameVersion ?version }
+      OPTIONAL { ?m ont:isDefaultSnapshot true ; ont:snapshotDate ?snapshot }
+      OPTIONAL { ?w a prov:Entity ; rdfs:label ?wl FILTER(CONTAINS(?wl, "wiki")) BIND(REPLACE(?wl, "^.*revision ([0-9]+).*$", "$1") AS ?wiki) }
+    } LIMIT 1`);
+  const r = rows[0];
+  return r ? { version: r.get("version")?.value, snapshot: r.get("snapshot")?.value, wiki: r.get("wiki")?.value } : {};
+}
+
+// config.json (optional) or ?endpoint=… switches to a remote SPARQL endpoint; ?local forces the in-page store
+async function findEndpoint() {
+  const params = new URLSearchParams(location.search);
+  if (params.has("local")) return null;
+  if (params.get("endpoint")) return params.get("endpoint");
+  try {
+    const r = await fetch("config.json", { cache: "no-store" });
+    if (r.ok) return (await r.json()).endpoint || null;
+  } catch {
+    // no config: local mode
+  }
+  return null;
+}
+
+async function connectRemote(endpoint) {
+  remote = { endpoint: new URL(endpoint, location.href).href, graphs: [GRAPH + "dataset"], triples: 0 };
+  // the provenance graph lists every file; its dataset IRIs end in the graph's name
+  const rows = await remoteQuery(PREFIXES + `SELECT ?d ?n ?date ?default WHERE {
+    ?d a void:Dataset ; void:triples ?n .
+    OPTIONAL { ?d ont:snapshotDate ?date } OPTIONAL { ?d ont:isDefaultSnapshot ?default } }`, [GRAPH + "dataset"]);
+  for (const r of rows) {
+    remote.graphs.push(GRAPH + r.get("d").value.split("/").pop());
+    remote.triples += Number(r.get("n").value);
+    if (r.get("default")?.value === "true") currentSnapshot = r.get("date").value;
+  }
+  if (!currentSnapshot) currentSnapshot = rows.map((r) => r.get("date")?.value).filter(Boolean).sort()[0] || null;
+}
+
+async function main() {
+  const status = $("status");
+  const t0 = performance.now();
+  setupGraph();
+  setupCanned();
+
+  const endpoint = await findEndpoint();
+  if (endpoint) {
+    status.textContent = `Connecting to ${endpoint}…`;
+    try {
+      await connectRemote(endpoint);
+      status.textContent = "Loading the search index…";
+      await loadSearchJson();
+    } catch (e) {
+      // no server (e.g. the page is served without docker compose): fall back to the in-page store
+      console.warn(`SPARQL endpoint ${endpoint} unavailable, loading files into the page instead`, e);
+      remote = null;
+      currentSnapshot = null;
+    }
+  }
+  if (!remote) {
+    status.textContent = "Starting SPARQL engine…";
+    await init();
+    store = new oxigraph.Store();
+    for (const name of CORE_FILES) await loadFile(name);
+  }
+  const info = await datasetInfo();
+  if (!remote) {
+    currentSnapshot = info.snapshot;
+    if (currentSnapshot) await loadFile(`state-${currentSnapshot}`);
+    await buildSearchIndex();
+  }
+  setupSearch();
+
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  baseStatus = `${info.version ? `EU4 ${info.version}` : "EU4"} · ${info.wiki ? `wiki rev ${info.wiki} · ` : ""}${remote ? "connected" : "loaded"} in ${secs}s`;
+  updateStatus();
+
+  // snapshot dates: queries see one date's state at a time
+  const snap = $("snapshot");
+  const dates = (await q(`SELECT DISTINCT ?date WHERE { ?d ont:snapshotDate ?date ; a void:Dataset } ORDER BY ?date`)).map((r) => r.get("date").value);
+  for (const d of dates) snap.add(new Option(d, d, false, d === currentSnapshot));
+  snap.hidden = dates.length < 2;
+  snap.onchange = async () => {
+    snap.disabled = true;
+    try {
+      if (!remote) store.update(`DROP SILENT GRAPH <${GRAPH}state-${currentSnapshot}>`);
+      currentSnapshot = snap.value;
+      if (!remote) {
+        await loadFile(`state-${currentSnapshot}`);
+        await buildSearchIndex();
+      }
+      updateStatus();
+    } catch (e) {
+      showError(e);
+    }
+    snap.disabled = false;
+  };
+
+  if (!remote) {
+    const more = $("load-more");
+    for (const [name, desc] of OPTIONAL_FILES) more.add(new Option(desc, name));
+    more.hidden = false;
+    more.onchange = async () => {
+      const name = more.value;
+      if (!name) return;
+      more.disabled = true;
+      try {
+        await loadFile(name);
+        more.remove(more.selectedIndex);
+        await buildSearchIndex();
+      } catch (e) {
+        showError(e);
+      }
+      more.value = "";
+      more.disabled = false;
+      more.hidden = more.options.length < 2;
+      updateStatus();
+    };
+  }
+  $("run").disabled = false;
+  $("run").onclick = () => run($("sparql").value, { append: $("append").checked });
+  $("sparql").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("run").click();
+  });
+  await runCanned(CANNED[0]);
+}
+
+main().catch((e) => {
+  $("status").textContent = `Failed to load: ${e.message}`;
+  console.error(e);
+});
