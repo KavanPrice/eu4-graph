@@ -12,7 +12,7 @@ Ground-truth RDF for Europa Universalis IV, built from the game files:
 - **The map:** provinces, areas, regions, super-regions, continents, colonial regions, terrain, climate, trade nodes, culture and religion groups, city positions, and cultural province names; then the political state (owners, cores, rulers, diplomacy, wars) on each of the game's 12 bookmark dates.
 - **Text:** descriptions from English localisation, kept in their own file.
 
-`docker compose` loads the whole dataset into an Oxigraph SPARQL server and, from CSV, into Neo4j. The explorer page sends its queries to the SPARQL server, so everything is searchable and explorable, and draws results as graphs; a selector picks the snapshot date. Without a server, the page falls back to loading a subset of the files into Oxigraph running in the browser. The same server and page can be published (see [Publishing](#publishing)).
+`docker compose` loads the whole dataset into an Oxigraph SPARQL server and, from CSV, into Neo4j. The explorer page sends its queries to the SPARQL server, so everything is searchable and explorable, and draws results as graphs; a selector picks the snapshot date. Without a server, the page falls back to loading a subset of the files into Oxigraph running in the browser.
 
 Time is modelled as snapshots, not as change: each bookmark date gets its own state graph, resolved independently from the history files. The builder is only the pipeline that produces the files; anything that reads RDF can load them without it.
 
@@ -185,25 +185,6 @@ RETURN p, a, q;
 - **Flags** are recorded as the path where the game keeps them (`gfx/flags/FRA.tga`); the images are not included.
 - **DLC** nodes exist for every DLC named in a `has_dlc` condition, so "what needs Art of War?" is a query; which DLC a whole feature belongs to is not in the files.
 - **Event triggers** whose id is built from a parameter (`$id$`) are skipped. Removals (`remove_country_modifier`) are not recorded.
-
-## Publishing
-
-The public site is one Fly.io app (`deploy/fly/`): nginx serves the explorer and passes `/sparql/` to a read-only Oxigraph server on the same machine, with the whole dataset built into the image. The page and the endpoint share one address, so there is nothing to configure in between.
-
-1. Build the data with compose (it writes `output/eu4.nq.gz` and `output/search.json`).
-2. Install `flyctl` and sign in. From the repository root, once: `fly launch --no-deploy --copy-config --config deploy/fly/fly.toml --name <your-app-name>`.
-3. From the repository root, after every rebuild: `fly deploy --config deploy/fly/fly.toml --dockerfile deploy/fly/Dockerfile`. The root `.dockerignore` sends only the page, those two files, and the nginx and start-up files.
-
-4. Custom domain (`eu4graph.dev`, registered with Cloudflare): run `fly certs add eu4graph.dev --config deploy/fly/fly.toml` and add the DNS records it prints in Cloudflare, with the proxy switched off ("DNS only", grey cloud) so Fly can issue and renew the certificate. `.dev` only works over HTTPS, so the site won't load until the certificate is issued; `fly certs show eu4graph.dev` reports progress.
-
-Then the explorer is at `https://eu4graph.dev/` (and `https://<your-app-name>.fly.dev/`), the endpoint at `https://<your-app-name>.fly.dev/sparql/query`, and Oxigraph's own query page at `/sparql/`.
-
-- **Machine:** 2 GB of memory plus 2 GB of swap. Ordinary queries take a few hundred MB, but a deliberately expensive one used 2.4 GB in testing before the 30-second timeout stopped it.
-- **Cold starts:** the machine stops when idle and starts on the next request, so the first visitor after a quiet spell waits a few seconds for the page. Set `min_machines_running = 1` in `fly.toml` to keep it warm, at the cost of running all month.
-- **Limits:** queries time out after 30 seconds; each visitor may send 10 queries a second, with bursts of 40 (enough for the explorer); the server is read-only.
-- **Downloads:** put `eu4.nq.gz` and the gzipped `.ttl` files on a GitHub release rather than in the image.
-
-Querying the endpoint from your own code: POST the query to `/sparql/query` (`Content-Type: application/sparql-query`, or a form with `query=`). Without `GRAPH`, a query sees every graph, all 12 snapshots included, so either use `GRAPH <https://eu4graph.dev/graph/state-1444-11-11> { ... }` for political facts or pass `default-graph-uri` parameters as the explorer does. `?endpoint=<url>` on the explorer's address points it at another server, and `?local` makes it load files into the browser instead.
 
 ## Licences
 
