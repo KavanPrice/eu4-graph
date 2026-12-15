@@ -1,5 +1,8 @@
 import init, * as oxigraph from "./vendor/oxigraph/web.js";
 import cytoscape from "./vendor/cytoscape.esm.min.mjs";
+import cola from "./vendor/cytoscape-cola.esm.min.mjs";
+
+cytoscape.use(cola);
 
 const ONT = "https://eu4graph.dev/ontology#";
 const ID = "https://eu4graph.dev/id/";
@@ -167,12 +170,13 @@ async function hydrate(iris) {
   const missing = [...new Set(iris)].filter((i) => !meta.has(i));
   for (let i = 0; i < missing.length; i += 400) {
     const values = missing.slice(i, i + 400).map((x) => `<${x}>`).join(" ");
-    const rows = await q(`SELECT ?s ?label ?key ?arg ?scope ?type ?colour ?src WHERE {
+    const rows = await q(`SELECT ?s ?label ?key ?arg ?scope ?role ?type ?colour ?src WHERE {
       VALUES ?s { ${values} }
       OPTIONAL { ?s rdfs:label ?label }
       OPTIONAL { ?s ont:key ?key }
       OPTIONAL { ?s ont:argument ?arg }
       OPTIONAL { ?s ont:scopeKey ?scope }
+      OPTIONAL { ?s ont:role ?role }
       OPTIONAL { ?s a ?type FILTER(STRSTARTS(STR(?type), STR(ont:))) }
       OPTIONAL { ?s ont:colour ?colour }
       OPTIONAL { ?s a ont:ModifierSource BIND(true AS ?src) }
@@ -184,6 +188,7 @@ async function hydrate(iris) {
       m.key = m.key || r.get("key")?.value;
       m.arg = m.arg || r.get("arg")?.value;
       m.scope = m.scope || r.get("scope")?.value;
+      m.role = m.role || r.get("role")?.value;
       const t = r.get("type") ? local(r.get("type").value) : undefined;
       if (t && (!m.type || (GENERIC_TYPES.has(m.type) && !GENERIC_TYPES.has(t)))) m.type = t;
       m.colour = m.colour || r.get("colour")?.value;
@@ -204,6 +209,7 @@ const labelOf = (iri) => {
   if (m.label) return m.label;
   if (m.type === "TriggerCall" && m.key) return m.arg !== undefined ? `${m.key} = ${m.arg}` : m.key;
   if (m.type === "ScopeChange" && m.scope) return `${m.scope} = { … }`;
+  if (m.type === "Condition" && m.role) return `${m.role} (condition)`;
   if (m.key) return m.key;
   if (UNLABELLED_BY_TYPE.has(m.type)) return typeName(m.type);
   return local(iri).split("/").pop();
@@ -217,12 +223,13 @@ function setupGraph() {
       {
         selector: "node",
         style: {
-          label: "data(label)",
-          "font-size": 12,
+          label: "data(short)",
+          "font-size": 13,
           "text-valign": "bottom",
           "text-margin-y": 3,
-          "text-wrap": "ellipsis",
-          "text-max-width": 120,
+          "text-wrap": "wrap",
+          "text-max-width": 130,
+          "min-zoomed-font-size": 5,
           color: "#1f2328",
           "text-outline-color": "#f6f5f2",
           "text-outline-width": 2,
@@ -238,6 +245,14 @@ function setupGraph() {
       { selector: 'node[type = "Country"]', style: { shape: "round-rectangle", width: 26, height: 20, "border-color": "#1f2328" } },
       { selector: 'node[type = "Province"]', style: { width: 12, height: 12 } },
       { selector: "node:selected", style: { "border-width": 3, "border-color": "#1f2328" } },
+      // full names, always readable, for the hovered or selected node
+      {
+        selector: "node.hover, node:selected",
+        style: { label: "data(label)", "min-zoomed-font-size": 0, "z-index": 10, "text-background-color": "#ffffff", "text-background-opacity": 0.9, "text-background-padding": 2 },
+      },
+      // condition trees read left to right
+      { selector: "node.tree", style: { "text-valign": "center", "text-halign": "right", "text-margin-x": 5, "text-margin-y": 0, "text-max-width": 220 } },
+      { selector: "node.faded", style: { opacity: 0.25 } },
       {
         selector: "edge",
         style: {
@@ -247,7 +262,8 @@ function setupGraph() {
           "target-arrow-shape": "triangle",
           "arrow-scale": 0.7,
           "curve-style": "bezier",
-          label: "data(label)",
+          // edge names only on hover or next to the selection; modifier values always
+          label: "",
           "font-size": 9,
           color: "#6b7280",
           "text-rotation": "autorotate",
@@ -256,49 +272,161 @@ function setupGraph() {
           "text-background-padding": 1,
         },
       },
-      { selector: "edge.grant", style: { "line-color": "#e8c37a", "target-arrow-color": "#e8c37a", color: "#8a5d00" } },
+      { selector: "edge.grant", style: { "line-color": "#e8c37a", "target-arrow-color": "#e8c37a", color: "#8a5d00", label: "data(label)" } },
+      { selector: "edge.hover, edge.near", style: { label: "data(label)", "z-index": 9, width: 2 } },
+      { selector: "edge.faded", style: { opacity: 0.15 } },
     ],
   });
+  window.explorer = { cy };
+  for (const ev of ["wheel", "mousedown", "touchstart"]) $("graph").addEventListener(ev, () => (userMoved = true), { passive: true }); // for poking at the graph from the browser console
   cy.on("tap", "node", (e) => select(e.target.id()).catch(showError));
   cy.on("dbltap", "node", (e) => expand(e.target.id()));
+  // hovering a node names it and its edges and fades everything unconnected
+  cy.on("mouseover", "node", (e) => {
+    const n = e.target;
+    const near = n.closedNeighborhood();
+    n.addClass("hover");
+    n.connectedEdges().addClass("hover");
+    if (cy.elements().length > 40) cy.elements().not(near).addClass("faded");
+  });
+  cy.on("mouseout", "node", () => cy.elements().removeClass("hover faded"));
+  cy.on("mouseover", "edge", (e) => e.target.addClass("hover"));
+  cy.on("mouseout", "edge", (e) => e.target.removeClass("hover"));
   $("fit").onclick = () => cy.fit(undefined, 30);
-  $("relayout").onclick = () => layout();
-  $("clear").onclick = () => cy.elements().remove();
-
-  $("legend").innerHTML = Object.entries(TYPE_COLOURS)
-    .filter(([t]) => t !== "TechAheadOfTime")
-    .map(([t, c]) => `<span style="--c:${c}">${typeName(t)}</span>`)
-    .join("");
+  $("relayout").onclick = () => layout({ randomize: true });
+  $("clear").onclick = () => {
+    stopLayout();
+    cy.elements().remove();
+    updateLegend();
+  };
+  const physics = $("physics");
+  const setPhysicsLabel = () => (physics.textContent = physicsOn ? "Pause physics" : "Physics");
+  setPhysicsLabel();
+  physics.onclick = () => {
+    physicsOn = !physicsOn;
+    setPhysicsLabel();
+    if (physicsOn) layout({ keepView: true });
+    else stopLayout();
+  };
 }
 
-function layout() {
-  const n = cy.nodes().length;
-  cy.layout({
-    name: "cose",
-    animate: false,
+// only the types on screen, so the legend stays small
+function updateLegend() {
+  const present = new Set(cy.nodes().map((n) => n.data("type")).filter(Boolean));
+  const entries = Object.entries(TYPE_COLOURS).filter(([t]) => present.has(t));
+  $("legend").innerHTML = entries.map(([t, c]) => `<span style="--c:${c}">${typeName(t)}</span>`).join("");
+  $("legend").hidden = entries.length === 0;
+}
+
+// Live physics (cola) for ordinary graphs: nodes keep settling and neighbours follow a dragged node.
+// Condition trees get a left-to-right tree layout instead. Physics is off by default on touch
+// screens, where a continuous simulation costs battery; the toolbar button switches it.
+let physicsOn = !window.matchMedia("(pointer: coarse)").matches;
+let running = null;
+let userMoved = false;
+const TREE_EDGES = new Set(["operand", "root", "condition", "argumentRef"]);
+
+// A tidy left-to-right tree: leaves take one row each, in order, and every parent sits
+// level with the middle of its children, so no edges cross.
+function treePositions(roots) {
+  const pos = new Map();
+  let row = 0;
+  const visit = (node, depth) => {
+    if (pos.has(node.id())) return pos.get(node.id()).y;
+    pos.set(node.id(), { x: depth * 230, y: 0 }); // reserve, in case of cycles
+    const kids = node.outgoers("node").filter((k) => !pos.has(k.id()));
+    let y;
+    if (kids.length === 0) y = row++ * 28;
+    else {
+      const ys = kids.map((k) => visit(k, depth + 1));
+      y = (Math.min(...ys) + Math.max(...ys)) / 2;
+    }
+    pos.get(node.id()).y = y;
+    return y;
+  };
+  roots.forEach((r) => visit(r, 0));
+  cy.nodes().forEach((n) => {
+    if (!pos.has(n.id())) visit(n, 0);
+  });
+  return pos;
+}
+
+function stopLayout() {
+  if (running) running.stop();
+  running = null;
+}
+
+function fitView() {
+  cy.fit(undefined, 30);
+  if (cy.zoom() > 1.4) {
+    cy.zoom(1.4);
+    cy.center();
+  }
+}
+
+function layout({ randomize = false, keepView = false } = {}) {
+  stopLayout();
+  const nodes = cy.nodes();
+  const edges = cy.edges();
+  const isTree = edges.length > 0 && edges.every((e) => TREE_EDGES.has(e.data("label")));
+  nodes.toggleClass("tree", isTree);
+  if (isTree) {
+    const pos = treePositions(nodes.filter((x) => x.indegree(false) === 0));
+    running = cy.layout({ name: "preset", positions: (node) => pos.get(node.id()), animate: false, stop: fitView });
+    running.run();
+    running = null;
+    return;
+  }
+  const n = nodes.length;
+  const live = physicsOn && n <= 400;
+  const fresh = randomize || nodes.every((x) => x.position("x") === 0 && x.position("y") === 0);
+  if (fresh) {
+    // a good starting picture from the fast force-directed layout, then live physics on top
+    cy.layout({
+      name: "cose",
+      animate: false,
+      nodeDimensionsIncludeLabels: true,
+      nodeRepulsion: () => (n > 150 ? 15000 : 40000),
+      idealEdgeLength: () => (n > 150 ? 50 : 70),
+      nodeOverlap: 30,
+      componentSpacing: 80,
+      gravity: 0.3,
+      numIter: 1500,
+      padding: 30,
+      randomize: true,
+    }).run();
+    if (!keepView) fitView();
+  }
+  running = cy.layout({
+    name: "cola",
+    animate: true,
+    infinite: live,
+    maxSimulationTime: 1500,
+    fit: false,
+    randomize: false,
+    avoidOverlap: true,
     nodeDimensionsIncludeLabels: true,
-    nodeRepulsion: () => (n > 150 ? 12000 : 30000),
-    idealEdgeLength: () => (n > 150 ? 40 : 70),
-    nodeOverlap: 20,
-    componentSpacing: 80,
-    gravity: 0.4,
-    numIter: 2000,
-    padding: 30,
-    randomize: true,
-    stop: () => {
-      cy.fit(undefined, 30);
-      if (cy.zoom() > 1.6) {
-        cy.zoom(1.6);
-        cy.center();
-      }
-    },
-  }).run();
+    handleDisconnected: false,
+    nodeSpacing: () => (n > 150 ? 6 : 10),
+    edgeLength: () => (n > 150 ? 60 : 80),
+    convergenceThreshold: 0.001,
+  });
+  running.run();
+  if (!keepView) {
+    // refit once physics has settled the picture, unless the user has started moving around
+    userMoved = false;
+    for (const ms of [700, 1600]) setTimeout(() => !userMoved && fitView(), ms);
+  }
+  if (!live) running.one("layoutstop", () => (running = null));
 }
 
 async function addEdges(edges, { append }) {
   const iris = edges.flatMap((e) => [e.from, e.to]);
   await hydrate(iris);
-  if (!append) cy.elements().remove();
+  if (!append) {
+    stopLayout();
+    cy.elements().remove();
+  }
   const els = [];
   for (const iri of new Set(iris)) {
     if (cy.getElementById(iri).nonempty()) continue;
@@ -308,6 +436,7 @@ async function addEdges(edges, { append }) {
       data: {
         id: iri,
         label: labelOf(iri),
+        short: shorten(labelOf(iri)),
         type: m.type || "",
         colour: (m.type === "Country" && m.colour) || TYPE_COLOURS[m.type] || (m.isSource ? TYPE_COLOURS.ModifierSource : "#b8b8b8"),
       },
@@ -318,8 +447,23 @@ async function addEdges(edges, { append }) {
     if (cy.getElementById(id).nonempty()) continue;
     els.push({ group: "edges", data: { id, source: e.from, target: e.to, label: e.label }, classes: e.grant ? "grant" : "" });
   }
-  cy.add(els);
-  layout();
+  const added = cy.add(els);
+  // new nodes start next to an existing neighbour, so appending doesn't scramble the picture
+  if (append) {
+    for (const node of added.nodes()) {
+      const anchor = node.neighborhood("node").filter((x) => !added.contains(x))[0];
+      if (anchor) node.position({ x: anchor.position("x") + (Math.random() - 0.5) * 80, y: anchor.position("y") + (Math.random() - 0.5) * 80 });
+    }
+  }
+  updateLegend();
+  layout({ keepView: append && cy.nodes().length > added.nodes().length });
+}
+
+// long names are cut at a word boundary on the canvas; hover or select shows the whole name
+function shorten(text, max = 34) {
+  if (!text || text.length <= max) return text;
+  const cut = text.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max - 10)).trimEnd()}…`;
 }
 
 function rowsToEdges(rows) {
@@ -405,7 +549,9 @@ async function select(iri) {
   }
   if (cy.getElementById(iri).nonempty()) {
     cy.$(":selected").unselect();
+    cy.edges().removeClass("near");
     cy.getElementById(iri).select();
+    cy.getElementById(iri).connectedEdges().addClass("near");
   }
 }
 

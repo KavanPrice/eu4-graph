@@ -10,5 +10,6 @@
 
 - [Oxigraph](https://github.com/oxigraph/oxigraph) (WASM build of `oxigraph` on npm): MIT OR Apache-2.0; see `web/vendor/oxigraph/LICENSE-MIT` and `LICENSE-APACHE`.
 - [Cytoscape.js](https://js.cytoscape.org/): MIT; see `web/vendor/cytoscape.LICENSE`.
+- [cytoscape-cola](https://github.com/cytoscape/cytoscape.js-cola) with [WebCola](https://github.com/tgdwyer/WebCola), bundled into one ES module: both MIT; see `web/vendor/cytoscape-cola.LICENSE` and `webcola.LICENSE`.
 
 The deployment image also uses the Oxigraph server (MIT OR Apache-2.0), nginx (BSD-2-Clause), and Debian.
