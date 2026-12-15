@@ -1,0 +1,27 @@
+# Deploy from the repository root (not this folder), after a build has written
+# output/eu4.nq.gz and output/search.json:
+#   fly launch --no-deploy --copy-config --config deploy/fly/fly.toml --name <your-app-name>   (once)
+#   fly deploy --config deploy/fly/fly.toml --dockerfile deploy/fly/Dockerfile
+app = "eu4graph"
+primary_region = "lhr"
+# a runaway public query can briefly use over 2 GB before the 30-second timeout stops it;
+# swap keeps the machine from being killed when that happens
+swap_size_mb = 2048
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # stop the machine when idle and start it on the next request (a few seconds' delay),
+  # so a quiet hobby site costs close to nothing
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 20
+    hard_limit = 50
+
+[[vm]]
+  memory = "2gb"
+  cpu_kind = "shared"
+  cpus = 1

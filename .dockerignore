@@ -1,0 +1,7 @@
+# Only the Fly.io image is built from the repository root; send it just what it needs
+*
+!web/
+!output/eu4.nq.gz
+!output/search.json
+!deploy/fly/nginx.conf
+!deploy/fly/start.sh
