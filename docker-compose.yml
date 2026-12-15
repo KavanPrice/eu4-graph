@@ -1,0 +1,124 @@
+services:
+  # One-shot job: parses the game files (mounted read-only) into ./output
+  builder:
+    build: ./builder
+    command:
+      - --game=/game
+      - --out=/data
+      - --wiki-file=/project/wiki-modifier-list.json
+      - --wiki-mechanics-file=/project/wiki-mechanics.json
+      - --nquads
+      - --neo4j
+    volumes:
+      - type: bind
+        source: ${EU4_PATH:?Set EU4_PATH in .env to your Europa Universalis IV install folder}
+        target: /game
+        read_only: true
+      - type: bind
+        source: ./output
+        target: /data
+      - type: bind
+        source: .
+        target: /project
+        read_only: true
+
+  # SPARQL server holding the whole dataset. The store is emptied and reloaded from
+  # output/eu4.nq.gz on every `up`, then served read-only.
+  oxigraph-clear:
+    image: alpine:3
+    depends_on:
+      builder:
+        condition: service_completed_successfully
+    volumes:
+      - oxigraph-data:/store
+    command: ["sh", "-c", "rm -rf /store/* /store/.[!.]*; true"]
+
+  oxigraph-load:
+    image: ghcr.io/oxigraph/oxigraph:0.5.14
+    depends_on:
+      oxigraph-clear:
+        condition: service_completed_successfully
+    volumes:
+      - oxigraph-data:/store
+      - ./output:/data:ro
+    command: ["load", "--location", "/store", "--file", "/data/eu4.nq.gz"]
+
+  oxigraph:
+    image: ghcr.io/oxigraph/oxigraph:0.5.14
+    depends_on:
+      oxigraph-load:
+        condition: service_completed_successfully
+    ports:
+      - "7878:7878"
+    volumes:
+      - oxigraph-data:/store:ro
+    # --union-default-graph: queries without GRAPH see every graph (all 12 snapshots at once);
+    # the explorer instead names the graphs it wants with default-graph-uri
+    command: ["serve-read-only", "--location", "/store", "--bind", "0.0.0.0:7878",
+              "--union-default-graph", "--cors", "--timeout-s", "30"]
+
+  # The explorer page; nginx serves the files and passes /sparql/ to the Oxigraph server
+  web:
+    image: nginx:alpine
+    depends_on:
+      oxigraph:
+        condition: service_started
+    ports:
+      - "${PORT:-8080}:80"
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - ./output:/usr/share/nginx/html/data:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+  # Bulk-loads output/neo4j/*.csv into a fresh database (replacing any previous one)
+  neo4j-import:
+    image: neo4j:2026.09.0
+    depends_on:
+      builder:
+        condition: service_completed_successfully
+    volumes:
+      - neo4j-data:/data
+      - ./output/neo4j:/import:ro
+    command:
+      - neo4j-admin
+      - database
+      - import
+      - full
+      - --overwrite-destination
+      - --array-delimiter=|
+      - --multiline-fields=true
+      - --nodes=/import/nodes.csv
+      - --relationships=/import/relationships.csv
+      - neo4j
+
+  neo4j:
+    image: neo4j:2026.09.0
+    depends_on:
+      neo4j-import:
+        condition: service_completed_successfully
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-eu4graph-local}
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+
+  # Creates indexes once the server is up
+  neo4j-init:
+    image: neo4j:2026.09.0
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    volumes:
+      - ./neo4j/init.cypher:/init.cypher:ro
+    entrypoint: ["cypher-shell", "-a", "neo4j://neo4j:7687", "-u", "neo4j", "-p", "${NEO4J_PASSWORD:-eu4graph-local}", "-f", "/init.cypher"]
+
+volumes:
+  neo4j-data:
+  oxigraph-data:
