@@ -9,7 +9,7 @@ from collections import defaultdict
 from decimal import Decimal
 from urllib.parse import quote
 
-BASE = "https://eu4graph.local/"
+BASE = "https://eu4graph.dev/"
 ONT = BASE + "ontology#"
 ID = BASE + "id/"
 GRAPH = BASE + "graph/"

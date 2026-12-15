@@ -98,19 +98,19 @@ Snapshot (snapshotDate, bookmark) — one per state graph
 
 **Conditions** are stored three ways. Each keeps the normalised trigger script. Every entity it mentions (country, religion, idea group, province, region, ...) becomes an `ont:references` edge, or an `ont:referencesNegated` edge when it sits inside an odd number of `NOT`/`NOR` blocks, and every trigger it uses becomes an `ont:usesTrigger` edge. That flat view is in the same file as the thing the condition belongs to. The full tree is in `condition-trees.ttl`: `NOT` means "none of the enclosed conditions is true", following the wiki, and a numeric trigger written with `=` is recorded as `comparison "atLeast"`, since that is how most numeric triggers behave (`num_of_cities = 10` means 10 or more).
 
-**Snapshots.** The same IRIs appear in several state graphs with different values (FRA's government, a province's owner), so query a state graph by name, e.g. `GRAPH <https://eu4graph.local/graph/state-1792-09-21> { ... }`, or name the graphs a query sees with `default-graph-uri`, as the explorer does. Things that exist only in a state have IRIs that include the date the history set them (`.../country/FRA/ruler/1422-10-22`, `.../alliance/FRA-PRO/1431-01-25`), so a ruler or alliance seen at two snapshots is one node.
+**Snapshots.** The same IRIs appear in several state graphs with different values (FRA's government, a province's owner), so query a state graph by name, e.g. `GRAPH <https://eu4graph.dev/graph/state-1792-09-21> { ... }`, or name the graphs a query sees with `default-graph-uri`, as the explorer does. Things that exist only in a state have IRIs that include the date the history set them (`.../country/FRA/ruler/1422-10-22`, `.../alliance/FRA-PRO/1431-01-25`), so a ruler or alliance seen at two snapshots is one node.
 
 **Derived values are hand-curated.** Each one has a plain-text formula, the wiki formula it comes from (when the page has one), and `dependsOn` edges to the inputs. The builder warns when a referenced modifier key or define does not exist, or when the wiki formula can no longer be found on the page. They are only as current as the cited wiki revision, which can lag the game.
 
 **Mechanics definitions** are stored generically: scalar fields to depth 3 become `attr:` properties named after their script path (`attr:war_goal`, `attr:badboy_factor`, `attr:attacker_peace_cost`), conditions become Conditions, and a value naming a known entity also gets an `ont:refersTo` edge.
 
-**IRIs** follow `https://eu4graph.local/id/<kind>/<key>`, e.g. `.../id/country/FRA`, `.../id/modifier/discipline`, `.../id/province/183`. SPARQL doesn't accept `id:country/FRA`, so declare a prefix for each kind:
+**IRIs** use the project's domain and follow `https://eu4graph.dev/id/<kind>/<key>`, e.g. `.../id/country/FRA`, `.../id/modifier/discipline`, `.../id/province/183`. SPARQL doesn't accept `id:country/FRA`, so declare a prefix for each kind:
 
 ```sparql
-PREFIX ont: <https://eu4graph.local/ontology#>
+PREFIX ont: <https://eu4graph.dev/ontology#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-PREFIX country: <https://eu4graph.local/id/country/>
-PREFIX modifier: <https://eu4graph.local/id/modifier/>
+PREFIX country: <https://eu4graph.dev/id/country/>
+PREFIX modifier: <https://eu4graph.dev/id/modifier/>
 
 # Everything that grants discipline, with the kind of definition and any condition
 SELECT ?source ?kind ?value ?condition WHERE {
@@ -121,7 +121,7 @@ SELECT ?source ?kind ?value ?condition WHERE {
 
 # France's neighbours on 11 November 1444, with their rulers
 SELECT ?neighbour ?ruler WHERE {
-  GRAPH <https://eu4graph.local/graph/state-1444-11-11> {
+  GRAPH <https://eu4graph.dev/graph/state-1444-11-11> {
     country:FRA ont:bordersCountry ?neighbour .
     OPTIONAL { ?neighbour ont:ruler ?r }
   }
@@ -130,8 +130,8 @@ SELECT ?neighbour ?ruler WHERE {
 
 # Everything maximum manpower is computed from, with the wiki formula
 SELECT ?input ?latex WHERE {
-  <https://eu4graph.local/id/value/maximum_manpower> ont:dependsOn+ ?input .
-  OPTIONAL { <https://eu4graph.local/id/value/maximum_manpower> ont:formula/ont:latex ?latex }
+  <https://eu4graph.dev/id/value/maximum_manpower> ont:dependsOn+ ?input .
+  OPTIONAL { <https://eu4graph.dev/id/value/maximum_manpower> ont:formula/ont:latex ?latex }
 }
 ```
 
@@ -194,14 +194,16 @@ The public site is one Fly.io app (`deploy/fly/`): nginx serves the explorer and
 2. Install `flyctl` and sign in. From the repository root, once: `fly launch --no-deploy --copy-config --config deploy/fly/fly.toml --name <your-app-name>`.
 3. From the repository root, after every rebuild: `fly deploy --config deploy/fly/fly.toml --dockerfile deploy/fly/Dockerfile`. The root `.dockerignore` sends only the page, those two files, and the nginx and start-up files.
 
-Then the explorer is at `https://<your-app-name>.fly.dev/`, the endpoint at `https://<your-app-name>.fly.dev/sparql/query`, and Oxigraph's own query page at `/sparql/`.
+4. Custom domain (`eu4graph.dev`, registered with Cloudflare): run `fly certs add eu4graph.dev --config deploy/fly/fly.toml` and add the DNS records it prints in Cloudflare, with the proxy switched off ("DNS only", grey cloud) so Fly can issue and renew the certificate. `.dev` only works over HTTPS, so the site won't load until the certificate is issued; `fly certs show eu4graph.dev` reports progress.
+
+Then the explorer is at `https://eu4graph.dev/` (and `https://<your-app-name>.fly.dev/`), the endpoint at `https://<your-app-name>.fly.dev/sparql/query`, and Oxigraph's own query page at `/sparql/`.
 
 - **Machine:** 2 GB of memory plus 2 GB of swap. Ordinary queries take a few hundred MB, but a deliberately expensive one used 2.4 GB in testing before the 30-second timeout stopped it.
 - **Cold starts:** the machine stops when idle and starts on the next request, so the first visitor after a quiet spell waits a few seconds for the page. Set `min_machines_running = 1` in `fly.toml` to keep it warm, at the cost of running all month.
 - **Limits:** queries time out after 30 seconds; each visitor may send 10 queries a second, with bursts of 40 (enough for the explorer); the server is read-only.
 - **Downloads:** put `eu4.nq.gz` and the gzipped `.ttl` files on a GitHub release rather than in the image.
 
-Querying the endpoint from your own code: POST the query to `/sparql/query` (`Content-Type: application/sparql-query`, or a form with `query=`). Without `GRAPH`, a query sees every graph, all 12 snapshots included, so either use `GRAPH <https://eu4graph.local/graph/state-1444-11-11> { ... }` for political facts or pass `default-graph-uri` parameters as the explorer does. `?endpoint=<url>` on the explorer's address points it at another server, and `?local` makes it load files into the browser instead.
+Querying the endpoint from your own code: POST the query to `/sparql/query` (`Content-Type: application/sparql-query`, or a form with `query=`). Without `GRAPH`, a query sees every graph, all 12 snapshots included, so either use `GRAPH <https://eu4graph.dev/graph/state-1444-11-11> { ... }` for political facts or pass `default-graph-uri` parameters as the explorer does. `?endpoint=<url>` on the explorer's address points it at another server, and `?local` makes it load files into the browser instead.
 
 ## Licences
 

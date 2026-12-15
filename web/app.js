@@ -1,8 +1,8 @@
 import init, * as oxigraph from "./vendor/oxigraph/web.js";
 import cytoscape from "./vendor/cytoscape.esm.min.mjs";
 
-const ONT = "https://eu4graph.local/ontology#";
-const ID = "https://eu4graph.local/id/";
+const ONT = "https://eu4graph.dev/ontology#";
+const ID = "https://eu4graph.dev/id/";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label";
 
@@ -16,7 +16,7 @@ PREFIX id: <${ID}>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX void: <http://rdfs.org/ns/void#>
-PREFIX attr: <https://eu4graph.local/attr#>
+PREFIX attr: <https://eu4graph.dev/attr#>
 ${KIND_PREFIXES.map((k) => `PREFIX ${k.replace(/_/g, "-")}: <${ID}${k}/>`).join("\n")}
 `;
 
@@ -766,7 +766,7 @@ function setupSearch() {
 }
 
 // ------------------------------------------------------------------ boot
-const GRAPH = "https://eu4graph.local/graph/";
+const GRAPH = "https://eu4graph.dev/graph/";
 const CORE_FILES = ["ontology", "modifiers", "geography", "formulas", "defines", "dataset"];
 // loaded on request; sizes are rough, for the 1.37 build
 const OPTIONAL_FILES = [

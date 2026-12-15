@@ -24,7 +24,7 @@ from .rdf import XSD, Lit, graph, ident, num, ont
 from .schema import register_source_class
 
 G_MECH = graph("mechanics")
-ATTR = "https://eu4graph.local/attr#"
+ATTR = "https://eu4graph.dev/attr#"
 
 # folder -> (kind used in IRIs, class, options)
 MECH_SPECS: dict[str, tuple[str, str, dict]] = {

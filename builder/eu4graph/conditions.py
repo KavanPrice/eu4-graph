@@ -156,7 +156,7 @@ class ConditionWriter:
 
 
 # ---------------------------------------------------------------------- condition trees
-G_TREES = "https://eu4graph.local/graph/condition-trees"
+G_TREES = "https://eu4graph.dev/graph/condition-trees"
 OPS = {"AND": "And", "OR": "Or", "NOT": "Not", "NOR": "Not", "NAND": "Nand",
        "hidden_trigger": "And", "custom_trigger_tooltip": "And", "if": "And", "else_if": "And", "else": "And"}
 INVERSE_OP = {">": "greaterThan", "<": "lessThan", ">=": "atLeast", "<=": "atMost", "!=": "notEqual"}

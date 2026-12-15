@@ -35,8 +35,8 @@ WIKI_TEXT = """== Country modifiers ==
 |}
 """
 
-PREFIX = """PREFIX ont: <https://eu4graph.local/ontology#> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-PREFIX id: <https://eu4graph.local/id/> PREFIX attr: <https://eu4graph.local/attr#> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX = """PREFIX ont: <https://eu4graph.dev/ontology#> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX id: <https://eu4graph.dev/id/> PREFIX attr: <https://eu4graph.dev/attr#> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 """
 
 
@@ -74,19 +74,19 @@ def main() -> None:
         out = build(Path(t))
         g = rdflib.Dataset(default_union=True)
         for f in GRAPHS:
-            g.graph(rdflib.URIRef(f"https://eu4graph.local/graph/{f}")).parse(out / f"{f}.ttl", format="turtle")
+            g.graph(rdflib.URIRef(f"https://eu4graph.dev/graph/{f}")).parse(out / f"{f}.ttl", format="turtle")
         later = rdflib.Graph().parse(out / "state-1453-05-29.ttl", format="turtle")
         nq = rdflib.Dataset()
         import gzip
         nq.parse(data=gzip.decompress((out / "eu4.nq.gz").read_bytes()).decode("utf-8"), format="nquads")
         for f in sorted(out.glob("*.ttl")):
             n_ttl = len(rdflib.Graph().parse(f, format="turtle"))
-            n_nq = len(nq.graph(rdflib.URIRef("https://eu4graph.local/graph/" + f.stem)))
+            n_nq = len(nq.graph(rdflib.URIRef("https://eu4graph.dev/graph/" + f.stem)))
             assert n_ttl == n_nq, (f.name, n_ttl, n_nq)
 
         def expand(q):
             # id:kind/key is not a legal SPARQL prefixed name, so spell those IRIs out
-            return re.sub(r"id:([A-Za-z_]+/[A-Za-z0-9_.\-]*[A-Za-z0-9_\-])", r"<https://eu4graph.local/id/\1>", q)
+            return re.sub(r"id:([A-Za-z_]+/[A-Za-z0-9_.\-]*[A-Za-z0-9_\-])", r"<https://eu4graph.dev/id/\1>", q)
 
         def ask(q):
             return bool(g.query(PREFIX + "ASK { " + expand(q) + " }").askAnswer)
@@ -132,10 +132,10 @@ def main() -> None:
             "religion as source": ask("id:religion/catholic ont:affects id:modifier/tolerance_own ; ont:inReligionGroup id:religion_group/christian"),
             # scripted grants
             "event option grant with conditions": ask(
-                "?sg ont:grantedBy <https://eu4graph.local/id/event/test.1/option/1> ; ont:appliesModifier id:event_modifier/renaissance_patron ; ont:duration 730 ; "
+                "?sg ont:grantedBy <https://eu4graph.dev/id/event/test.1/option/1> ; ont:appliesModifier id:event_modifier/renaissance_patron ; ont:duration 730 ; "
                 "ont:condition ?c1, ?c2 . ?c1 ont:references id:country/FRA ; ont:usesTrigger id:scripted_trigger/is_big_country . ?c2 ont:referencesNegated id:religion/catholic"),
             "scope path recorded": ask('?sg ont:scopePath "every_owned_province" ; ont:target "province"'),
-            "scripted effect call": ask("<https://eu4graph.local/id/event/test.1/option/2> ont:callsScriptedEffect id:scripted_effect/give_patron"),
+            "scripted effect call": ask("<https://eu4graph.dev/id/event/test.1/option/2> ont:callsScriptedEffect id:scripted_effect/give_patron"),
             "scripted effect grant": ask("?sg ont:grantedBy id:scripted_effect/give_patron ; ont:duration 3650"),
             "decision grant": ask("?sg ont:grantedBy id:decision/become_patron ; ont:duration -1"),
             "mission grant": ask("?sg ont:grantedBy id:mission/fra_first ; ont:duration 9125"),
@@ -143,10 +143,10 @@ def main() -> None:
             "privilege on_granted": ask("?sg ont:grantedBy id:privilege/estate_nobles_land_rights ; ont:effect \"add_country_modifier\""),
             "provenance": ask('?d ont:snapshotDate "1444-11-11"^^<http://www.w3.org/2001/XMLSchema#date> ; ont:isDefaultSnapshot true'),
             # script flow
-            "event chain": ask("<https://eu4graph.local/id/event/test.1/option/2> ont:triggersEvent id:event/test.2 . "
+            "event chain": ask("<https://eu4graph.dev/id/event/test.1/option/2> ont:triggersEvent id:event/test.2 . "
                                "?t a ont:EventTrigger ; ont:event id:event/test.2 ; ont:delayDays 30 ; ont:randomDays 10"),
             "on_action events": ask("?t ont:triggeredBy id:on_action/on_startup ; ont:event id:event/test.2 ; ont:weight 100"),
-            "value effect": ask('?v a ont:ValueEffect ; ont:appliedBy <https://eu4graph.local/id/event/test.1/option/2> ; '
+            "value effect": ask('?v a ont:ValueEffect ; ont:appliedBy <https://eu4graph.dev/id/event/test.1/option/2> ; '
                                 'ont:effect "add_prestige" ; ont:amount 10'),
             # condition trees
             "tree: OR under AND": ask('id:event/test.2 ont:condition ?c . ?c ont:role "trigger" ; ont:root ?r . '
@@ -177,8 +177,8 @@ def main() -> None:
             # text, DLC, geography extras
             "description": ask('id:decision/become_patron ont:description "Fund the arts."@en'),
             "bookmark description": ask('id:bookmark/TEST_1453 ont:description ?d'),
-            "dlc": ask('<https://eu4graph.local/id/dlc/Art%20of%20War> a ont:Dlc ; rdfs:label "Art of War"@en . '
-                       '?c ont:references <https://eu4graph.local/id/dlc/Art%20of%20War>'),
+            "dlc": ask('<https://eu4graph.dev/id/dlc/Art%20of%20War> a ont:Dlc ; rdfs:label "Art of War"@en . '
+                       '?c ont:references <https://eu4graph.dev/id/dlc/Art%20of%20War>'),
             "position": ask("id:province/1 ont:mapX 3085 ; ont:mapY 1723"),
             "cultural name": ask('id:province/3 ont:culturalName ?n . ?n rdfs:label "Breizh"@en ; ont:nameFor id:culture/breton'),
             "flag path": ask('id:country/FRA ont:flagPath "gfx/flags/FRA.tga"'),
@@ -189,7 +189,7 @@ def main() -> None:
             "1453: snapshot has bookmark": ask_later("?s a ont:Snapshot ; ont:bookmark id:bookmark/TEST_1453"),
             "1444 graph separate": not ask("id:country/FRA ont:capital id:province/2"),
             "alliance node shared": ask("id:country/FRA ont:alliedWith id:country/BRI") and ask_later(
-                "<https://eu4graph.local/id/alliance/FRA-BRI/1440-01-01> ont:party id:country/FRA"),
+                "<https://eu4graph.dev/id/alliance/FRA-BRI/1440-01-01> ont:party id:country/FRA"),
         }
         failed = [k for k, v in checks.items() if not v]
         for k, v in checks.items():

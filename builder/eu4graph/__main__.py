@@ -40,7 +40,7 @@ from .scripted import G_SCRIPT, ScriptedGrantExtractor
 
 BUILDER_VERSION = "0.3.0"
 G_META = graph("dataset")
-DATASET = "https://eu4graph.local/dataset/"
+DATASET = "https://eu4graph.dev/dataset/"
 
 FILES = [
     ("ontology.ttl", schema.G_ONT, "EU4 graph ontology"),
