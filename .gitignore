@@ -1,0 +1,13 @@
+.env
+output/*
+!output/.gitkeep
+__pycache__/
+# saved from the wiki (CC BY-SA); regenerate rather than commit
+wiki-modifier-list.json
+wiki-mechanics.json
+eu4-data.tgz
+web/data/*
+!web/data/.gitkeep
+!output/neo4j/
+output/neo4j/*
+!output/neo4j/.gitkeep
