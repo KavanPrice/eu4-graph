@@ -329,8 +329,13 @@ function setupGraph() {
   };
   updatePhysicsButton();
   // with physics on, the simulation runs while a node is dragged and stops shortly after
-  cy.on("grab", "node", () => physicsOn && startPhysics());
+  cy.on("grab", "node", (e) => {
+    if (!physicsOn) return;
+    if (cy.nodes().length > SIMULATION_MAX_NODES) startPull(e.target);
+    else startPhysics();
+  });
   cy.on("free", "node", () => {
+    if (pulling) pulling.released = true;
     if (!physicsOn || !running) return;
     clearTimeout(physicsTimer);
     physicsTimer = setTimeout(stopLayout, 1500);
@@ -354,8 +359,9 @@ let physicsTimer = null;
 let running = null;
 let layoutService = null;
 let layoutSeq = 0;
-const PHYSICS_MAX_NODES = 800;
-const PHYSICS_OVERLAP_MAX = 150; // above this, skip overlap avoidance, which is the expensive part
+// Up to this many nodes, physics is a real simulation. Bigger graphs use pull() instead: a
+// simulation either squeezes a spaced-out graph together or blows it apart, and is slow.
+const SIMULATION_MAX_NODES = 150;
 const TREE_EDGES = new Set(["operand", "root", "condition", "argumentRef"]);
 
 // A tidy left-to-right tree: leaves take one row each, in order, and every parent sits
@@ -385,6 +391,7 @@ function treePositions(roots) {
 
 function stopLayout() {
   clearTimeout(physicsTimer);
+  pulling = null;
   if (running) running.stop();
   running = null;
 }
@@ -398,14 +405,20 @@ function fitView() {
 }
 
 async function serverLayout(mode, nodes, edges, pinned) {
-  // Small graphs make room for every label. Big ones pack the nodes alone, so the overview stays
-  // compact enough to read; labels appear as you zoom in or hover.
-  const roomForLabels = mode === "tree" || nodes.length <= 150;
+  // Every node gets room for its label, whatever the size of the graph: a big one starts zoomed
+  // far out, and its text is readable, without overlaps, once you zoom in.
   const body = {
     mode,
     nodes: nodes.map((n) => {
-      const bb = n.boundingBox({ includeLabels: roomForLabels, includeOverlays: false });
+      const bb = n.boundingBox({ includeLabels: true, includeOverlays: false });
       const entry = { id: n.id(), w: Math.round(bb.w), h: Math.round(bb.h) };
+      if (mode !== "tree") {
+        // Graphviz centres the box on the node, but the label hangs below it: reserve a box that
+        // covers the label from the node's centre
+        const { x, y } = n.position();
+        entry.w = Math.round(2 * Math.max(bb.x2 - x, x - bb.x1));
+        entry.h = Math.round(2 * Math.max(bb.y2 - y, y - bb.y1));
+      }
       if (pinned.has(n.id())) Object.assign(entry, { x: n.position("x"), y: n.position("y"), pin: true });
       return entry;
     }),
@@ -463,35 +476,76 @@ async function layout({ keepView = false, pinned = new Set() } = {}) {
 function startPhysics(settleMs) {
   clearTimeout(physicsTimer);
   const n = cy.nodes().length;
-  if (n === 0 || n > PHYSICS_MAX_NODES) return;
+  if (n === 0 || n > SIMULATION_MAX_NODES) return;
   if (!running) {
-    const overlap = n <= PHYSICS_OVERLAP_MAX;
     running = cy.layout({
       name: "cola",
       animate: true,
       infinite: true,
       fit: false,
       randomize: false,
-      avoidOverlap: overlap,
-      nodeDimensionsIncludeLabels: overlap,
+      avoidOverlap: true,
+      nodeDimensionsIncludeLabels: true,
       handleDisconnected: false,
       nodeSpacing: () => 10,
-      edgeLength: () => (n > 150 ? 60 : 80),
+      edgeLength: () => 80,
     });
     running.run();
   }
   if (settleMs) physicsTimer = setTimeout(stopLayout, settleMs);
 }
 
+// Physics for big graphs: connected nodes trail after a dragged one, more loosely the more
+// connections they have, so a leaf comes along and a hub stays put. Everything else keeps its place.
+let pulling = null;
+
+function startPull(node) {
+  stopLayout();
+  const follow = new Map([[node.id(), 1]]);
+  const queue = [node];
+  while (queue.length) {
+    const from = queue.shift();
+    from.neighborhood("node").forEach((n) => {
+      if (follow.has(n.id())) return;
+      const f = follow.get(from.id()) / n.neighborhood("node").length;
+      follow.set(n.id(), f);
+      if (f > 0.02) queue.push(n);
+    });
+  }
+  follow.delete(node.id());
+  const start = { ...node.position() };
+  const followers = [...follow].filter(([, f]) => f > 0.02).map(([id, f]) => {
+    const n = cy.getElementById(id);
+    return { n, f, x: n.position("x"), y: n.position("y"), dx: 0, dy: 0 };
+  });
+  const state = { released: false };
+  pulling = state;
+  const step = () => {
+    if (pulling !== state) return;
+    const ddx = node.position("x") - start.x;
+    const ddy = node.position("y") - start.y;
+    let left = 0;
+    cy.batch(() => {
+      for (const o of followers) {
+        const mx = (ddx * o.f - o.dx) * 0.2;
+        const my = (ddy * o.f - o.dy) * 0.2;
+        if (Math.abs(mx) + Math.abs(my) < 0.1) continue;
+        o.dx += mx;
+        o.dy += my;
+        o.n.position({ x: o.x + o.dx, y: o.y + o.dy });
+        left++;
+      }
+    });
+    if (state.released && !left) pulling = null;
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 function updatePhysicsButton() {
   const b = $("physics");
-  const n = cy.nodes().length;
-  const tooBig = n > PHYSICS_MAX_NODES;
-  b.disabled = tooBig;
   b.textContent = physicsOn ? "Physics: on" : "Physics: off";
-  b.title = tooBig
-    ? `Physics is off for graphs of more than ${PHYSICS_MAX_NODES} nodes (this one has ${n})`
-    : "When on, dragging a node pulls its neighbours along";
+  b.title = "When on, dragging a node pulls its neighbours along";
 }
 
 async function addEdges(edges, { append }) {
