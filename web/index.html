@@ -3,66 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EU4 graph explorer</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css">
+  <title>EU4 graph: how Europa Universalis IV fits together</title>
+  <meta name="description" content="Look up every country, idea, event, and modifier in Europa Universalis IV, and everything each one affects. An unofficial, ad-free fan project.">
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/site.css">
 </head>
 <body>
-  <header>
-    <h1>EU4 graph explorer</h1>
-    <span id="status">Loading…</span>
-    <label>Snapshot <select id="snapshot" hidden title="Political state shown: one bookmark date at a time"></select></label>
-    <select id="load-more" hidden title="Load more of the dataset into the in-browser store"><option value="">Load more data…</option></select>
-  </header>
+  <header></header>
   <main>
-    <aside id="sidebar">
-      <section>
-        <h2>Find</h2>
-        <input id="search" type="search" placeholder="Country, idea, modifier, province…" autocomplete="off" disabled>
-        <ul id="search-results"></ul>
-      </section>
-
-      <section id="selected" hidden>
-        <h2>Selected</h2>
-        <div id="selected-title"></div>
-        <div id="selected-type"></div>
-        <div id="selected-actions"></div>
-        <table id="selected-props"></table>
-      </section>
-
-      <section>
-        <h2>Questions</h2>
-        <div id="canned"></div>
-      </section>
-
-      <section>
-        <h2>SPARQL</h2>
-        <textarea id="sparql" spellcheck="false" rows="10"></textarea>
-        <div class="row">
-          <button id="run" disabled>Run</button>
-          <label><input type="checkbox" id="append"> add to graph</label>
+    <section class="hero" aria-labelledby="hello">
+      <div class="map" id="map"></div>
+      <div class="words">
+        <div>
+          <h1 id="hello">Look up how Europa Universalis IV fits together</h1>
+          <p>Every country, idea, event, and modifier in the game files, linked to everything it affects.</p>
         </div>
-        <p class="hint">Queries see every graph except other snapshot dates' state graphs, as one default graph; <code>GRAPH ?g { … }</code> shows which file a triple came from. A result with <code>?from</code> and <code>?to</code> columns, or any <code>CONSTRUCT</code>, is drawn as a graph; everything else is shown as a table.</p>
-      </section>
-    </aside>
-
-    <div id="content">
-      <div id="graph-wrap">
-        <div id="graph"></div>
-        <div id="graph-toolbar">
-          <button id="physics">Physics</button>
-          <button id="fit">Fit</button>
-          <button id="relayout">Re-layout</button>
-          <button id="clear">Clear</button>
-        </div>
-        <div id="legend"></div>
+        <form id="find" role="search">
+          <label for="everything">Find anything in the game</label>
+          <div class="box">
+            <input id="everything" type="search" placeholder="Try France, discipline, or Fronde">
+            <button class="gold">Find</button>
+          </div>
+        </form>
       </div>
-      <div id="results">
-        <div id="results-meta"></div>
-        <div id="results-table"></div>
-      </div>
-    </div>
+    </section>
+    <section class="band pale" aria-labelledby="ask">
+      <h2 id="ask">Ask a question</h2>
+      <p>Change the underlined words once it opens.</p>
+      <div class="cards" id="cards"></div>
+    </section>
+    <section class="band" aria-labelledby="start">
+      <h2 id="start">Start with a country</h2>
+      <div class="tiles" id="tiles"></div>
+      <p class="after"><a href="/countries">See every country</a></p>
+    </section>
   </main>
-  <script type="module" src="app.js"></script>
+  <footer></footer>
+  <script type="module" src="/home.js"></script>
 </body>
 </html>

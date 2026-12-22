@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Graph explorer: EU4 graph</title>
+  <meta name="description" content="Explore the Europa Universalis IV graph node by node, or query it with SPARQL.">
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/explorer.css">
+</head>
+<body>
+  <header></header>
+  <div id="bar">
+    <label>Date <select id="snapshot" hidden title="Political state shown: one start date at a time"></select></label>
+    <span id="status">Loading…</span>
+    <select id="load-more" hidden title="Load more of the dataset into the in-browser store"><option value="">Load more data…</option></select>
+  </div>
+  <main>
+    <aside id="sidebar">
+      <section>
+        <h2>Find</h2>
+        <input id="search" type="search" placeholder="Country, idea, modifier, province…" autocomplete="off" disabled>
+        <ul id="search-results"></ul>
+      </section>
+
+      <section id="selected" hidden>
+        <h2>Selected</h2>
+        <div id="selected-title"></div>
+        <div id="selected-type"></div>
+        <div id="selected-actions"></div>
+        <table id="selected-props"></table>
+      </section>
+
+      <section>
+        <h2>Ready-made queries</h2>
+        <p class="hint">For plainer answers, <a href="/ask">ask a question</a> instead.</p>
+        <div id="canned"></div>
+      </section>
+
+      <section>
+        <h2>SPARQL</h2>
+        <textarea id="sparql" spellcheck="false" rows="10"></textarea>
+        <div class="row">
+          <button id="run" disabled>Run</button>
+          <label><input type="checkbox" id="append"> add to graph</label>
+        </div>
+        <p class="hint">Queries see every graph except other snapshot dates' state graphs, as one default graph; <code>GRAPH ?g { … }</code> shows which file a triple came from. A result with <code>?from</code> and <code>?to</code> columns, or any <code>CONSTRUCT</code>, is drawn as a graph; everything else is shown as a table.</p>
+      </section>
+    </aside>
+
+    <div id="content">
+      <div id="graph-wrap">
+        <div id="graph"></div>
+        <div id="graph-toolbar">
+          <button id="physics">Physics</button>
+          <button id="fit">Fit</button>
+          <button id="relayout">Re-layout</button>
+          <button id="clear">Clear</button>
+        </div>
+        <div id="legend" hidden></div>
+      </div>
+      <div id="results">
+        <div id="results-meta"></div>
+        <div id="results-table"></div>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="/explorer.js"></script>
+</body>
+</html>

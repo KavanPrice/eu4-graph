@@ -1,55 +1,41 @@
 import init, * as oxigraph from "./vendor/oxigraph/web.js";
 import cytoscape from "./vendor/cytoscape.esm.min.mjs";
 import cola from "./vendor/cytoscape-cola.esm.min.mjs";
+import { ONT, ID, GRAPH, SITE, PREFIXES, sparql, describeDataset, graphsFor } from "./sparql.js";
+import { siteHeader, mute, niceDate } from "./site.js";
 
 cytoscape.use(cola);
 
-const ONT = "https://eu4graph.dev/ontology#";
-const ID = "https://eu4graph.dev/id/";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label";
 
-const KIND_PREFIXES = ["country", "province", "modifier", "area", "region", "superregion", "trade_node", "religion",
-  "culture", "idea_group", "idea", "policy", "reform", "event_modifier", "static_modifier", "privilege", "event",
-  "decision", "mission", "building", "terrain", "value", "define", "casus_belli", "war_goal", "peace_treaty", "unit",
-  "bookmark"];
-// id:country/FRA is not a legal SPARQL name, so each kind of thing gets its own prefix: country:FRA
-const PREFIXES = `PREFIX ont: <${ONT}>
-PREFIX id: <${ID}>
-PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-PREFIX void: <http://rdfs.org/ns/void#>
-PREFIX attr: <https://eu4graph.dev/attr#>
-${KIND_PREFIXES.map((k) => `PREFIX ${k.replace(/_/g, "-")}: <${ID}${k}/>`).join("\n")}
-`;
-
 const TYPE_COLOURS = {
-  Country: "#2f5d8a",
-  Province: "#9aa3ad",
-  Area: "#c3b9a8",
-  Region: "#a8987c",
-  SuperRegion: "#8c7a5b",
-  TradeNode: "#4c9f9a",
-  ModifierKey: "#d99a1e",
-  IdeaGroup: "#3f8f6b",
-  Idea: "#6cbf98",
-  Policy: "#b5527a",
-  Technology: "#2e8c9a",
-  GovernmentReform: "#5b6fb5",
-  EventModifier: "#c8553d",
-  StaticModifier: "#8f3b2a",
-  EstatePrivilege: "#9c6ade",
-  ModifierSource: "#e07b91",
-  Religion: "#d4b13f",
-  Culture: "#a3c46c",
-  Event: "#6b7280",
-  EventOption: "#8b93a0",
-  Decision: "#4f6d8f",
-  Mission: "#7a5c3e",
-  ScriptedEffect: "#a0a0a0",
-  DerivedValue: "#1f7a4d",
-  Define: "#7d7f3a",
-  WikiFormula: "#5a8f2f",
+  Country: "#5b78bd",
+  Province: "#8fa0a8",
+  Area: "#b9ad97",
+  Region: "#a3926f",
+  SuperRegion: "#8b7a58",
+  TradeNode: "#5aa39d",
+  ModifierKey: "#d3a640",
+  IdeaGroup: "#4f9a76",
+  Idea: "#7dbf9e",
+  Policy: "#bb6789",
+  Technology: "#4a98a6",
+  GovernmentReform: "#7d8dc4",
+  EventModifier: "#c96f56",
+  StaticModifier: "#a35a45",
+  EstatePrivilege: "#a083cf",
+  ModifierSource: "#d2879a",
+  Religion: "#cdb255",
+  Culture: "#a2bb74",
+  Event: "#8a94a3",
+  EventOption: "#a3abb7",
+  Decision: "#6d8db0",
+  Mission: "#a07f5c",
+  ScriptedEffect: "#a6acae",
+  DerivedValue: "#9479c9",
+  Define: "#a0a158",
+  WikiFormula: "#7aa755",
 };
 const TYPE_LABELS = {
   ModifierKey: "Modifier key",
@@ -95,64 +81,7 @@ async function q(text) {
   return remote ? remoteQuery(PREFIXES + text) : store.query(PREFIXES + text, { use_default_graph_as_union: true });
 }
 
-// The dataset a remote query sees: every graph except the state graphs of other snapshot dates.
-function defaultGraphs() {
-  return remote.graphs.filter((g) => !g.startsWith(GRAPH + "state-") || g === `${GRAPH}state-${currentSnapshot}`);
-}
-
-function toTerm(b) {
-  if (b.type === "uri") return { termType: "NamedNode", value: b.value };
-  if (b.type === "bnode") return { termType: "BlankNode", value: b.value };
-  return {
-    termType: "Literal",
-    value: b.value,
-    language: b["xml:lang"] || "",
-    datatype: { value: b.datatype || (b["xml:lang"] ? "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" : "http://www.w3.org/2001/XMLSchema#string") },
-  };
-}
-
-const NT_TERM = /<([^>]*)>|_:(\S+)|"((?:[^"\\]|\\.)*)"(?:@([A-Za-z0-9-]+)|\^\^<([^>]*)>)?/g;
-const unescapeNt = (x) => x.replace(/\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)/g, (_, e) =>
-  e.length > 1 ? String.fromCodePoint(parseInt(e.slice(1), 16)) : ({ n: "\n", t: "\t", r: "\r", b: "\b", f: "\f" }[e] ?? e));
-
-function parseNTriples(text) {
-  const quads = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim() || line.startsWith("#")) continue;
-    const terms = [];
-    for (const m of line.matchAll(NT_TERM)) {
-      if (m[1] !== undefined) terms.push({ termType: "NamedNode", value: m[1] });
-      else if (m[2] !== undefined) terms.push({ termType: "BlankNode", value: m[2] });
-      else terms.push({ termType: "Literal", value: unescapeNt(m[3]), language: m[4] || "", datatype: { value: m[5] || "http://www.w3.org/2001/XMLSchema#string" } });
-      if (terms.length === 3) break;
-    }
-    if (terms.length === 3) quads.push({ subject: terms[0], predicate: terms[1], object: terms[2] });
-  }
-  return quads;
-}
-
-async function remoteQuery(text, graphs = defaultGraphs()) {
-  const body = new URLSearchParams();
-  body.append("query", text);
-  for (const g of graphs) body.append("default-graph-uri", g);
-  for (const g of remote.graphs) body.append("named-graph-uri", g);
-  const r = await fetch(remote.endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/sparql-results+json, application/n-triples;q=0.9",
-    },
-    body,
-  });
-  if (!r.ok) throw new Error(`The SPARQL server answered ${r.status}: ${(await r.text()).slice(0, 400)}`);
-  const type = r.headers.get("content-type") || "";
-  if (type.includes("json")) {
-    const j = await r.json();
-    if ("boolean" in j) return j.boolean;
-    return j.results.bindings.map((b) => new Map(Object.entries(b).map(([k, v]) => [k, toTerm(v)])));
-  }
-  return parseNTriples(await r.text());
-}
+const remoteQuery = (text) => sparql(remote.endpoint, text, graphsFor(remote.graphs, currentSnapshot), remote.graphs);
 
 function formatValue(term) {
   if (!term) return "";
@@ -229,30 +158,32 @@ function setupGraph() {
         style: {
           label: "data(short)",
           "font-size": 13,
+          "font-family": "Barlow, sans-serif",
+          "font-weight": 500,
           "text-valign": "bottom",
           "text-margin-y": 3,
           "text-wrap": "wrap",
           "text-max-width": 130,
           "min-zoomed-font-size": 5,
-          color: "#1f2328",
-          "text-outline-color": "#f6f5f2",
+          color: "#eef2ec",
+          "text-outline-color": "#13222c",
           "text-outline-width": 2,
           width: 18,
           height: 18,
           "background-color": "data(colour)",
           "border-width": 1,
-          "border-color": "#ffffff",
+          "border-color": "#13222c",
         },
       },
       { selector: 'node[type = "ModifierKey"]', style: { shape: "diamond", width: 22, height: 22 } },
       { selector: 'node[type = "DerivedValue"]', style: { shape: "hexagon", width: 28, height: 28, "font-weight": "bold" } },
-      { selector: 'node[type = "Country"]', style: { shape: "round-rectangle", width: 26, height: 20, "border-color": "#1f2328" } },
+      { selector: 'node[type = "Country"]', style: { shape: "round-rectangle", width: 26, height: 20, "border-color": "#eef2ec" } },
       { selector: 'node[type = "Province"]', style: { width: 12, height: 12 } },
-      { selector: "node:selected", style: { "border-width": 3, "border-color": "#1f2328" } },
+      { selector: "node:selected", style: { "border-width": 3, "border-color": "#d8c491" } },
       // full names, always readable, for the hovered or selected node
       {
         selector: "node.hover, node:selected",
-        style: { label: "data(label)", "min-zoomed-font-size": 0, "z-index": 10, "text-background-color": "#ffffff", "text-background-opacity": 0.9, "text-background-padding": 2 },
+        style: { label: "data(label)", "min-zoomed-font-size": 0, "z-index": 10, color: "#1d1a10", "text-outline-width": 0, "text-background-color": "#f4f1e6", "text-background-opacity": 0.95, "text-background-padding": 2 },
       },
       // condition trees read left to right
       { selector: "node.tree", style: { "text-valign": "center", "text-halign": "right", "text-margin-x": 5, "text-margin-y": 0, "text-max-width": 220 } },
@@ -261,22 +192,23 @@ function setupGraph() {
         selector: "edge",
         style: {
           width: 1.2,
-          "line-color": "#c9c6bf",
-          "target-arrow-color": "#c9c6bf",
+          "line-color": "#4c6b7a",
+          "target-arrow-color": "#4c6b7a",
           "target-arrow-shape": "triangle",
           "arrow-scale": 0.7,
           "curve-style": "bezier",
           // edge names only on hover or next to the selection; modifier values always
           label: "",
           "font-size": 9,
-          color: "#6b7280",
+          "font-family": "Barlow, sans-serif",
+          color: "#b9c9cd",
           "text-rotation": "autorotate",
-          "text-background-color": "#f6f5f2",
+          "text-background-color": "#13222c",
           "text-background-opacity": 1,
           "text-background-padding": 1,
         },
       },
-      { selector: "edge.grant", style: { "line-color": "#e8c37a", "target-arrow-color": "#e8c37a", color: "#8a5d00", label: "data(label)" } },
+      { selector: "edge.grant", style: { "line-color": "#8f7a45", "target-arrow-color": "#8f7a45", color: "#e8d8ae", label: "data(label)" } },
       { selector: "edge.hover, edge.near", style: { label: "data(label)", "z-index": 9, width: 2 } },
       { selector: "edge.faded", style: { opacity: 0.15 } },
     ],
@@ -566,7 +498,7 @@ async function addEdges(edges, { append }) {
         label: labelOf(iri),
         short: shorten(labelOf(iri)),
         type: m.type || "",
-        colour: (m.type === "Country" && m.colour) || TYPE_COLOURS[m.type] || (m.isSource ? TYPE_COLOURS.ModifierSource : "#b8b8b8"),
+        colour: (m.type === "Country" && m.colour && mute(m.colour)) || TYPE_COLOURS[m.type] || (m.isSource ? TYPE_COLOURS.ModifierSource : "#a9b4b8"),
       },
     });
   }
@@ -708,6 +640,7 @@ const DEFAULTS = {
 
 const CANNED = [
   {
+    id: "neighbours",
     title: "Country: neighbours and ideas",
     short: "Neighbours & ideas",
     desc: "Bordering countries on the snapshot date, national ideas, and the modifiers they grant",
@@ -723,6 +656,7 @@ const CANNED = [
 }`,
   },
   {
+    id: "grants",
     title: "What grants a modifier?",
     short: "What grants this?",
     desc: "Every definition granting the selected modifier key, with values",
@@ -733,6 +667,7 @@ const CANNED = [
 } LIMIT 400`,
   },
   {
+    id: "ranked",
     title: "Modifier sources ranked",
     short: "Rank sources",
     desc: "Table of the selected modifier key's sources, largest value first, with the kind of source",
@@ -743,9 +678,10 @@ const CANNED = [
 } ORDER BY DESC(?value) LIMIT 300`,
   },
   {
+    id: "applies",
     title: "What applies a named modifier?",
     short: "What applies this?",
-    desc: "Events, decisions, missions, and other script that add the selected event modifier (needs scripted grants loaded)",
+    desc: "Events, decisions, missions, and other script that add the selected event modifier",
     needs: "EventModifier",
     query: (x) => `SELECT ?from ?edge ?to WHERE {
   { ?sg ont:appliesModifier <${x}> ; ont:grantedBy ?from ; ont:effect ?e .
@@ -756,6 +692,7 @@ const CANNED = [
 } LIMIT 300`,
   },
   {
+    id: "mentions",
     title: "Conditions that mention the selection",
     short: "Mentioned in conditions",
     desc: "Modifier sources whose conditions reference the selected entity (e.g. a religion, idea group, or country)",
@@ -768,6 +705,7 @@ const CANNED = [
 } LIMIT 500`,
   },
   {
+    id: "totals",
     title: "Country: national idea totals",
     short: "Idea totals",
     desc: "Sum of each modifier across the selected country's national ideas",
@@ -780,6 +718,7 @@ const CANNED = [
 } GROUP BY ?modifier ORDER BY DESC(?total)`,
   },
   {
+    id: "provinces",
     title: "Country: provinces on the snapshot date",
     short: "Provinces",
     desc: "Provinces owned on the snapshot date and how they connect",
@@ -790,6 +729,7 @@ const CANNED = [
 }`,
   },
   {
+    id: "subjects",
     title: "Subjects and alliances",
     desc: "Every overlord-subject relation and alliance on the snapshot date",
     query: () => `SELECT ?from ?edge ?to WHERE {
@@ -798,6 +738,7 @@ const CANNED = [
 }`,
   },
   {
+    id: "value",
     title: "How is a value computed?",
     short: "Depends on",
     desc: "A derived value (tax income, maximum manpower, coring cost, ...) and everything it is computed from, two levels deep",
@@ -808,6 +749,7 @@ const CANNED = [
 }`,
   },
   {
+    id: "feeds",
     title: "Which computed values does a modifier feed?",
     short: "Feeds values",
     desc: "Derived values that the selected modifier key, define, or value enters, with their formulas",
@@ -817,9 +759,10 @@ const CANNED = [
 }`,
   },
   {
+    id: "chain",
     title: "Event chain",
     short: "Event chain",
-    desc: "Events the selected event's options trigger, and what triggers it (needs scripted grants loaded)",
+    desc: "Events the selected event's options trigger, and what triggers it",
     needs: "Event",
     query: (x) => `SELECT DISTINCT ?from ?edge ?to WHERE {
   { ?opt ont:partOf <${x}> ; ont:triggersEvent ?to . BIND(<${x}> AS ?from) BIND(ont:triggersEvent AS ?edge) }
@@ -828,6 +771,7 @@ const CANNED = [
 } LIMIT 300`,
   },
   {
+    id: "conditions",
     title: "Condition logic",
     short: "Conditions",
     desc: "The selected decision's, event's, mission's, or idea group's conditions as logic trees (AND/OR/NOT, scope changes, trigger calls)",
@@ -840,11 +784,13 @@ const CANNED = [
 } LIMIT 800`,
   },
   {
+    id: "trade",
     title: "Trade network",
     desc: "Trade nodes and the downstream flows between them",
     query: () => `SELECT ?from ?edge ?to WHERE { ?from ont:flowsTo ?to . BIND(ont:flowsTo AS ?edge) }`,
   },
   {
+    id: "used",
     title: "Most-used modifier keys",
     desc: "Which modifier keys appear in the most grants",
     query: () => `SELECT ?modifier (COUNT(?g) AS ?grants) WHERE {
@@ -852,6 +798,7 @@ const CANNED = [
 } GROUP BY ?modifier ORDER BY DESC(?grants) LIMIT 100`,
   },
   {
+    id: "kinds",
     title: "Modifier sources by kind",
     desc: "How many definitions of each kind grant modifiers",
     query: () => `SELECT ?kind (COUNT(DISTINCT ?s) AS ?sources) (COUNT(?g) AS ?grants) WHERE {
@@ -859,6 +806,7 @@ const CANNED = [
 } GROUP BY ?kind ORDER BY DESC(?grants)`,
   },
   {
+    id: "summary",
     title: "Dataset summary",
     desc: "Triples per named graph, and where the data came from",
     query: () => `SELECT ?graph (COUNT(*) AS ?triples) WHERE { GRAPH ?graph { ?s ?p ?o } } GROUP BY ?graph ORDER BY DESC(?triples)`,
@@ -884,8 +832,9 @@ function setupCanned() {
   for (const c of CANNED) {
     const b = document.createElement("button");
     const first = [].concat(c.needs || [])[0];
-    const uses = c.needs === "*" ? " — uses the selection" : first ? ` — uses the selected ${[].concat(c.needs).length > 1 ? "item" : typeName(first).toLowerCase()}, or a default` : "";
-    b.innerHTML = `${c.title}<small>${c.desc}${uses}</small>`;
+    const uses = c.needs === "*" ? ". Uses the selection" : first ? `. Uses the selected ${[].concat(c.needs).length > 1 ? "item" : typeName(first).toLowerCase()}, or a default` : "";
+    const opens = c.query(ID).includes("?from") ? "graph" : "table";
+    b.innerHTML = `<b>${c.title}</b><small>${c.desc}${uses}. <i>Opens a ${opens}</i></small>`;
     b.onclick = () => runCanned(c);
     box.append(b);
   }
@@ -984,7 +933,7 @@ function setSearchIndex(entries) {
 
 // remote mode: the builder's search.json lists every labelled entity
 async function loadSearchJson() {
-  const r = await fetch("data/search.json");
+  const r = await fetch(`${SITE}data/search.json`);
   if (!r.ok) throw new Error(`data/search.json: HTTP ${r.status}`);
   const j = await r.json();
   setSearchIndex(j.items.map(([path, label, t]) => ({ iri: j.base + path, label, type: j.types[t] })));
@@ -1041,7 +990,6 @@ function setupSearch() {
 }
 
 // ------------------------------------------------------------------ boot
-const GRAPH = "https://eu4graph.dev/graph/";
 const CORE_FILES = ["ontology", "modifiers", "geography", "formulas", "defines", "dataset"];
 // loaded on request; sizes are rough, for the 1.37 build
 const OPTIONAL_FILES = [
@@ -1055,13 +1003,13 @@ let baseStatus = "";
 
 function updateStatus() {
   const size = remote ? `${remote.triples.toLocaleString()} triples on the server` : `${store.size.toLocaleString()} triples loaded`;
-  $("status").textContent = `${size} · ${currentSnapshot ? `state on ${currentSnapshot} · ` : ""}${baseStatus}`;
+  $("status").textContent = `${size} · ${currentSnapshot ? `${niceDate(currentSnapshot)} · ` : ""}${baseStatus}`;
 }
 
 async function loadFile(name) {
   const status = $("status");
   status.textContent = `Downloading ${name}.ttl…`;
-  const r = await fetch(`data/${name}.ttl`);
+  const r = await fetch(`${SITE}data/${name}.ttl`);
   if (!r.ok) throw new Error(`data/${name}.ttl: HTTP ${r.status}`);
   const text = await r.text();
   status.textContent = `Loading ${name}.ttl (${(text.length / 1e6).toFixed(0)} MB)…`;
@@ -1086,27 +1034,20 @@ async function findEndpoint() {
   if (params.has("local")) return null;
   let config = {};
   try {
-    const r = await fetch("config.json", { cache: "no-store" });
+    const r = await fetch(`${SITE}config.json`, { cache: "no-store" });
     if (r.ok) config = await r.json();
   } catch {
     // no config: local mode
   }
-  if (config.layout) layoutService = new URL(config.layout, location.href).href;
+  if (config.layout) layoutService = new URL(config.layout, SITE).href;
   return params.get("endpoint") || config.endpoint || null;
 }
 
 async function connectRemote(endpoint) {
-  remote = { endpoint: new URL(endpoint, location.href).href, graphs: [GRAPH + "dataset"], triples: 0 };
-  // the provenance graph lists every file; its dataset IRIs end in the graph's name
-  const rows = await remoteQuery(PREFIXES + `SELECT ?d ?n ?date ?default WHERE {
-    ?d a void:Dataset ; void:triples ?n .
-    OPTIONAL { ?d ont:snapshotDate ?date } OPTIONAL { ?d ont:isDefaultSnapshot ?default } }`, [GRAPH + "dataset"]);
-  for (const r of rows) {
-    remote.graphs.push(GRAPH + r.get("d").value.split("/").pop());
-    remote.triples += Number(r.get("n").value);
-    if (r.get("default")?.value === "true") currentSnapshot = r.get("date").value;
-  }
-  if (!currentSnapshot) currentSnapshot = rows.map((r) => r.get("date")?.value).filter(Boolean).sort()[0] || null;
+  const url = new URL(endpoint, SITE).href;
+  const info = await describeDataset(url);
+  remote = { endpoint: url, graphs: info.graphs, triples: info.triples };
+  currentSnapshot = info.defaultDate;
 }
 
 async function main() {
@@ -1150,7 +1091,7 @@ async function main() {
   // snapshot dates: queries see one date's state at a time
   const snap = $("snapshot");
   const dates = (await q(`SELECT DISTINCT ?date WHERE { ?d ont:snapshotDate ?date ; a void:Dataset } ORDER BY ?date`)).map((r) => r.get("date").value);
-  for (const d of dates) snap.add(new Option(d, d, false, d === currentSnapshot));
+  for (const d of dates) snap.add(new Option(niceDate(d), d, false, d === currentSnapshot));
   snap.hidden = dates.length < 2;
   snap.onchange = async () => {
     snap.disabled = true;
@@ -1194,9 +1135,44 @@ async function main() {
   $("sparql").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("run").click();
   });
-  await runCanned(CANNED[0]);
+  await openFromAddress(snap, dates);
 }
 
+// Other pages link here with what to show in the address:
+//   ?run=grants&on=modifier/discipline   one of the questions above, about something
+//   ?show=event/flavor_fra.3122          a thing and its neighbours
+//   ?query=SELECT…                       a query, run straight away
+//   ?sparql                              the query editor
+//   &date=1792-09-21                     the state to show, with any of these
+async function openFromAddress(snap, dates) {
+  const p = new URLSearchParams(location.search);
+  if (dates.includes(p.get("date")) && p.get("date") !== currentSnapshot) {
+    snap.value = p.get("date");
+    await snap.onchange();
+  }
+  const iri = (path) => (path && !/[<>"{}|\\^`\s]/.test(path) ? ID + path : null);
+  const question = CANNED.find((c) => c.id === p.get("run"));
+  const thing = iri(p.get("show"));
+  if (p.get("query")) {
+    $("sparql").value = p.get("query");
+    $("sparql").scrollIntoView({ block: "center" });
+    await run(p.get("query"));
+  } else if (thing) {
+    await run(neighbourhoodQuery(thing), { append: false, quiet: true });
+    await select(thing);
+  } else if (question) {
+    await runCanned(question, iri(p.get("on")) || undefined);
+    if (iri(p.get("on"))) await select(iri(p.get("on")));
+  } else {
+    await runCanned(CANNED[0]);
+    if (p.has("sparql")) {
+      $("sparql").scrollIntoView({ block: "center" });
+      $("sparql").focus({ preventScroll: true });
+    }
+  }
+}
+
+siteHeader(new URLSearchParams(location.search).has("sparql") ? "sparql" : "explore", { search: false });
 main().catch((e) => {
   $("status").textContent = `Failed to load: ${e.message}`;
   console.error(e);

@@ -61,7 +61,7 @@ services:
   layout:
     build: ./layout
 
-  # The explorer page; nginx serves the files and passes /sparql/ to the Oxigraph server
+  # The website; nginx serves the files and passes /sparql/ to the Oxigraph server
   # and /layout to the layout service
   web:
     image: nginx:alpine

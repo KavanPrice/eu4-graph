@@ -1,4 +1,4 @@
-# The public site in one image: the explorer page, a read-only SPARQL endpoint, and the layout service.
+# The public site in one image: the website, a read-only SPARQL endpoint, and the layout service.
 # nginx serves the page, passes /sparql/ to Oxigraph (which holds the whole dataset), and /layout to a
 # small Python service that lays graphs out with Graphviz, so browsers only draw.
 # The database is built into the image, so the machine needs no volume and a deploy
