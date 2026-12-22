@@ -285,15 +285,33 @@ function setupGraph() {
 
   cy.on("tap", "node", (e) => select(e.target.id()).catch(showError));
   cy.on("dbltap", "node", (e) => expand(e.target.id()));
-  // hovering a node names it and its edges and fades everything unconnected
+  // hovering a node names it and its edges and fades everything unconnected. It waits until the
+  // pointer rests on a node, so sweeping across a big graph doesn't restyle it dozens of times,
+  // and big graphs skip the fading, which restyles every element.
+  let hoverTimer = null;
+  let hovered = null;
+  const clearHover = () => {
+    clearTimeout(hoverTimer);
+    if (!hovered) return;
+    cy.batch(() => {
+      hovered.removeClass("hover");
+      cy.$(".faded").removeClass("faded");
+    });
+    hovered = null;
+  };
   cy.on("mouseover", "node", (e) => {
-    const n = e.target;
-    const near = n.closedNeighborhood();
-    n.addClass("hover");
-    n.connectedEdges().addClass("hover");
-    if (cy.elements().length > 40) cy.elements().not(near).addClass("faded");
+    clearHover();
+    hoverTimer = setTimeout(() => {
+      const n = e.target;
+      hovered = n.union(n.connectedEdges());
+      cy.batch(() => {
+        hovered.addClass("hover");
+        const total = cy.elements().length;
+        if (total > 40 && total <= 600) cy.elements().not(n.closedNeighborhood()).addClass("faded");
+      });
+    }, 90);
   });
-  cy.on("mouseout", "node", () => cy.elements().removeClass("hover faded"));
+  cy.on("mouseout", "node", clearHover);
   cy.on("mouseover", "edge", (e) => e.target.addClass("hover"));
   cy.on("mouseout", "edge", (e) => e.target.removeClass("hover"));
   $("fit").onclick = () => cy.fit(undefined, 30);
@@ -372,10 +390,13 @@ function fitView() {
 }
 
 async function serverLayout(mode, nodes, edges, pinned) {
+  // Small graphs make room for every label. Big ones pack the nodes alone, so the overview stays
+  // compact enough to read; labels appear as you zoom in or hover.
+  const roomForLabels = mode === "tree" || nodes.length <= 150;
   const body = {
     mode,
     nodes: nodes.map((n) => {
-      const bb = n.boundingBox({ includeLabels: true, includeOverlays: false });
+      const bb = n.boundingBox({ includeLabels: roomForLabels, includeOverlays: false });
       const entry = { id: n.id(), w: Math.round(bb.w), h: Math.round(bb.h) };
       if (pinned.has(n.id())) Object.assign(entry, { x: n.position("x"), y: n.position("y"), pin: true });
       return entry;
