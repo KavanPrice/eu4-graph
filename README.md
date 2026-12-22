@@ -2,7 +2,7 @@
 
 *An unofficial, fan-made project: not affiliated with or endorsed by Paradox Interactive.*
 
-**Live explorer:** <https://eu4graph.dev> · **SPARQL endpoint:** `https://eu4graph.dev/sparql/query`
+**Live site:** <https://eu4graph.dev> · **SPARQL endpoint:** `https://eu4graph.dev/sparql/query`
 
 The live site holds data from EU4 1.37.5, built on 15 December 2026.
 
@@ -16,7 +16,7 @@ Ground-truth RDF for Europa Universalis IV, built from the game files:
 - **The map:** provinces, areas, regions, super-regions, continents, colonial regions, terrain, climate, trade nodes, culture and religion groups, city positions, and cultural province names; then the political state (owners, cores, rulers, diplomacy, wars) on each of the game's 12 bookmark dates.
 - **Text:** descriptions from English localisation, kept in their own file.
 
-`docker compose` loads the whole dataset into an Oxigraph SPARQL server and, from CSV, into Neo4j. The explorer page sends its queries to the SPARQL server, so everything is searchable and explorable, and draws results as graphs; a selector picks the snapshot date. Without a server, the page falls back to loading a subset of the files into Oxigraph running in the browser.
+`docker compose` loads the whole dataset into an Oxigraph SPARQL server and, from CSV, into Neo4j. A small website sits on top of the SPARQL server; see [The website](#the-website).
 
 Time is modelled as snapshots, not as change: each bookmark date gets its own state graph, resolved independently from the history files. The builder is only the pipeline that produces the files; anything that reads RDF can load them without it.
 
@@ -34,18 +34,32 @@ Time is modelled as snapshots, not as change: each bookmark date gets its own st
    https://eu4.paradoxwikis.com/api.php?action=query&prop=revisions&redirects=1&titles=Absolutism|Advisors|Aggressive_expansion|Army_tradition|Attrition|Autonomy|Colonization|Coring|Corruption|Development|Discipline|Estates|Force_limit|Governing_capacity|Idea_groups|Inflation|Institutions|Land_units|Legitimacy|Manpower|Mercenaries|Monarch_power|Morale|Naval_warfare|Navy_tradition|Prestige|Production|Ruler|Sailors|Siege|Stability|Tax|Technology|Trade_power|Trust|Unrest|War_exhaustion|War_score&rvprop=ids|timestamp|content&rvslots=main&format=json
 3. `docker compose up --build`. When it settles:
    - **Neo4j Browser:** http://localhost:7474 (user `neo4j`, password `NEO4J_PASSWORD` from `.env`, default `eu4graph-local`)
-   - **The explorer:** http://localhost:8080
+   - **The website:** http://localhost:8080
    - **The SPARQL endpoint:** http://localhost:7878 (Oxigraph's own query page, and `/query` for programs)
 
    To rebuild after a patch, run `docker compose down` first. The Neo4j import replaces the database and can't run while the server has it open.
 
-The builder container mounts the install read-only and writes to `./output`. `oxigraph-clear` and `oxigraph-load` empty the SPARQL store and reload it from `output/eu4.nq.gz` (about a minute), and `oxigraph` serves it read-only. `layout` is a small Python service that lays graphs out with Graphviz, so the explorer only has to draw them; without it, the page lays them out itself. `neo4j-import` bulk-loads `output/neo4j/*.csv` into a fresh database, `neo4j` starts the server, and `neo4j-init` creates the indexes. Allow about 4 GB of disk for the images, the Neo4j CSVs and database, and the SPARQL store. Read `output/build-report.md` after each build: it lists counts, warnings, modifier keys the wiki doesn't know, and scripted grants that name modifiers that aren't defined anywhere.
+The builder container mounts the install read-only and writes to `./output`. `oxigraph-clear` and `oxigraph-load` empty the SPARQL store and reload it from `output/eu4.nq.gz` (about a minute), and `oxigraph` serves it read-only. `layout` is a small Python service that lays graphs out with Graphviz, so the website only has to draw them; without it, the pages lay them out themselves. `neo4j-import` bulk-loads `output/neo4j/*.csv` into a fresh database, `neo4j` starts the server, and `neo4j-init` creates the indexes. Allow about 4 GB of disk for the images, the Neo4j CSVs and database, and the SPARQL store. Read `output/build-report.md` after each build: it lists counts, warnings, modifier keys the wiki doesn't know, and scripted grants that name modifiers that aren't defined anywhere.
 
 Without Docker (Python 3.10+): `pip install pillow numpy`, then from `builder/`, run `python -m eu4graph --game "<EU4 folder>" --out ../output --wiki-file ../wiki-modifier-list.json --wiki-mechanics-file ../wiki-mechanics.json`. That takes about 1 minute, or about 2½ with `--neo4j`.
 
-Add `--nquads` to also write `eu4.nq.gz`, everything in one file for loading into a SPARQL server; compose does this. The builder always writes `search.json`, the list of labelled things the explorer's search box uses when it talks to a server.
+Add `--nquads` to also write `eu4.nq.gz`, everything in one file for loading into a SPARQL server; compose does this. The builder always writes `search.json`, the list of labelled things the website's search boxes use.
 
-`--snapshots` picks the dates that get a state graph: `bookmarks` (the default: every bookmark date), `default` (only `--start-date`), or a list such as `1444.11.11,1600.1.1`. `--start-date` (default 1444.11.11) is the snapshot exported to Neo4j and shown first by the explorer.
+`--snapshots` picks the dates that get a state graph: `bookmarks` (the default: every bookmark date), `default` (only `--start-date`), or a list such as `1444.11.11,1600.1.1`. `--start-date` (default 1444.11.11) is the snapshot exported to Neo4j and shown first by the website.
+
+## The website
+
+Plain HTML, CSS, and JavaScript modules in `web/`, with no build step. Every page gets its data from the SPARQL server, and has a "Show as data" button with the query behind it.
+
+| Address | What it is | Files |
+|---|---|---|
+| `/` | A map, a search box for everything, and places to start | `index.html`, `home.js` |
+| `/ask` | Questions with words you can change (which modifier, country, date, event, ...), answered as a list, a map, a condition tree, or a graph. The address holds the question, so answers can be shared | `ask.html`, `ask.js`, `conditions.js` |
+| `/countries` | Every country on the map at a start date | `countries.html`, `all-countries.js` |
+| `/id/country/FRA` | A country's page, at its own identifier in the data. Any other identifier (`/id/modifier/discipline`, `/id/event/flavor_fra.3122`) leads to the question it answers, or to the explorer | `country.html`, `country.js`, `resource.html` |
+| `/explore` | The graph explorer and SPARQL editor. Without a server, it loads a subset of the files into Oxigraph running in the browser | `explore.html`, `explorer.js` |
+
+`site.js` holds what the pages share, `sparql.js` the queries' plumbing, and `map.js` the maps, which are drawn from province positions in the data rather than the game's map image. nginx turns the short addresses into files, so the pages need `nginx.conf` (or `deploy/fly/nginx.conf`) in front of them.
 
 ## Output files
 
@@ -64,7 +78,7 @@ Add `--nquads` to also write `eu4.nq.gz`, everything in one file for loading int
 | `text.ttl` | 30,000 descriptions from English localisation | 11 MB |
 | `dataset.ttl` | Provenance (PROV-O, VoID): game version, wiki revisions, builder version, triple counts, which snapshot is the default | |
 | `eu4.nq.gz` | Every graph in one gzipped N-Quads file (written with `--nquads`) | 32 MB |
-| `search.json` | Every labelled entity and its class, for the explorer's search | 3.5 MB |
+| `search.json` | Every labelled entity and its class, for the website's search | 3.5 MB |
 | `neo4j/nodes.csv`, `neo4j/relationships.csv` | The same data as a property graph, with only the default snapshot (written with `--neo4j`) | 650 MB |
 
 Each file is deterministic, with sorted subjects and predicates, so you can diff the output of two builds (two game patches, say).
