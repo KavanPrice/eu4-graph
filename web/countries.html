@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Countries: EU4 graph</title>
+  <meta name="description" content="Every country on the map in Europa Universalis IV at each of the game's start dates.">
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header></header>
+  <main class="all">
+    <h1>Countries</h1>
+    <div class="tools">
+      <label>Find a country<input id="filter" type="search" autocomplete="off" placeholder="Name or tag"></label>
+      <div id="when"></div>
+    </div>
+    <p id="status" aria-live="polite">Looking them up…</p>
+    <div class="tiles" id="tiles"></div>
+  </main>
+  <footer></footer>
+  <script type="module" src="/all-countries.js"></script>
+</body>
+</html>
