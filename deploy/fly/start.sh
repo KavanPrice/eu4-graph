@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs Oxigraph and nginx side by side. If either stops, the container exits,
+# Runs Oxigraph, the layout service, and nginx side by side. If any of them stops, the container exits,
 # so Fly restarts the machine instead of serving the page with no data behind it.
 STORE="${STORE:-/store}"
 OXIGRAPH="${OXIGRAPH:-/usr/local/bin/oxigraph}"
@@ -10,6 +10,7 @@ OXIGRAPH="${OXIGRAPH:-/usr/local/bin/oxigraph}"
 # --cors: lets other people's web pages query the endpoint
 "$OXIGRAPH" serve-read-only --location "$STORE" --bind 127.0.0.1:7878 \
   --timeout-s 30 --union-default-graph --cors &
+python3 "${LAYOUT:-/srv/layout/server.py}" 127.0.0.1:7880 &
 nginx -g "daemon off;" &
 
 wait -n

@@ -5,3 +5,4 @@
 !output/search.json
 !deploy/fly/nginx.conf
 !deploy/fly/start.sh
+!layout/server.py

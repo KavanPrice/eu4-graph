@@ -219,6 +219,10 @@ const labelOf = (iri) => {
 function setupGraph() {
   cy = cytoscape({
     container: $("graph"),
+    // cheaper drawing: no motion blur, labels hidden while panning and zooming, and at most 2x pixel density
+    motionBlur: false,
+    hideLabelsOnViewport: true,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     style: [
       {
         selector: "node",
@@ -278,7 +282,7 @@ function setupGraph() {
     ],
   });
   window.explorer = { cy };
-  for (const ev of ["wheel", "mousedown", "touchstart"]) $("graph").addEventListener(ev, () => (userMoved = true), { passive: true }); // for poking at the graph from the browser console
+
   cy.on("tap", "node", (e) => select(e.target.id()).catch(showError));
   cy.on("dbltap", "node", (e) => expand(e.target.id()));
   // hovering a node names it and its edges and fades everything unconnected
@@ -293,19 +297,20 @@ function setupGraph() {
   cy.on("mouseover", "edge", (e) => e.target.addClass("hover"));
   cy.on("mouseout", "edge", (e) => e.target.removeClass("hover"));
   $("fit").onclick = () => cy.fit(undefined, 30);
-  $("relayout").onclick = () => layout({ randomize: true });
+  $("relayout").onclick = () => layout();
   $("clear").onclick = () => {
     stopLayout();
     cy.elements().remove();
     updateLegend();
   };
   const physics = $("physics");
-  const setPhysicsLabel = () => (physics.textContent = physicsOn ? "Pause physics" : "Physics");
+  const setPhysicsLabel = () => (physics.textContent = physicsOn ? "Stop physics" : "Physics");
   setPhysicsLabel();
+  physics.title = `Live physics in the browser, for graphs of up to ${PHYSICS_MAX_NODES} nodes`;
   physics.onclick = () => {
     physicsOn = !physicsOn;
     setPhysicsLabel();
-    if (physicsOn) layout({ keepView: true });
+    if (physicsOn) startPhysics();
     else stopLayout();
   };
 }
@@ -318,16 +323,18 @@ function updateLegend() {
   $("legend").hidden = entries.length === 0;
 }
 
-// Live physics (cola) for ordinary graphs: nodes keep settling and neighbours follow a dragged node.
-// Condition trees get a left-to-right tree layout instead. Physics is off by default on touch
-// screens, where a continuous simulation costs battery; the toolbar button switches it.
-let physicsOn = !window.matchMedia("(pointer: coarse)").matches;
+// Layout is computed on the server (Graphviz, via the layout service named in config.json) so the
+// browser only draws. Without a service, the browser lays out with a bounded number of iterations.
+// Live physics (cola) is off by default and only offered for graphs of up to 200 nodes.
+let physicsOn = false;
 let running = null;
-let userMoved = false;
+let layoutService = null;
+let layoutSeq = 0;
+const PHYSICS_MAX_NODES = 200;
 const TREE_EDGES = new Set(["operand", "root", "condition", "argumentRef"]);
 
 // A tidy left-to-right tree: leaves take one row each, in order, and every parent sits
-// level with the middle of its children, so no edges cross.
+// level with the middle of its children, so no edges cross. Used when there is no layout service.
 function treePositions(roots) {
   const pos = new Map();
   let row = 0;
@@ -364,24 +371,47 @@ function fitView() {
   }
 }
 
-function layout({ randomize = false, keepView = false } = {}) {
+async function serverLayout(mode, nodes, edges, pinned) {
+  const body = {
+    mode,
+    nodes: nodes.map((n) => {
+      const bb = n.boundingBox({ includeLabels: true, includeOverlays: false });
+      const entry = { id: n.id(), w: Math.round(bb.w), h: Math.round(bb.h) };
+      if (pinned.has(n.id())) Object.assign(entry, { x: n.position("x"), y: n.position("y"), pin: true });
+      return entry;
+    }),
+    edges: edges.map((e) => [e.data("source"), e.data("target")]),
+  };
+  const r = await fetch(layoutService, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`layout service: HTTP ${r.status}`);
+  return (await r.json()).positions;
+}
+
+// pinned: ids of nodes already placed, which keep their positions (used when adding to the graph)
+async function layout({ keepView = false, pinned = new Set() } = {}) {
   stopLayout();
+  const seq = ++layoutSeq;
   const nodes = cy.nodes();
   const edges = cy.edges();
+  if (!nodes.length) return;
   const isTree = edges.length > 0 && edges.every((e) => TREE_EDGES.has(e.data("label")));
   nodes.toggleClass("tree", isTree);
-  if (isTree) {
-    const pos = treePositions(nodes.filter((x) => x.indegree(false) === 0));
-    running = cy.layout({ name: "preset", positions: (node) => pos.get(node.id()), animate: false, stop: fitView });
-    running.run();
-    running = null;
-    return;
+  let pos = null;
+  if (layoutService) {
+    try {
+      pos = await serverLayout(isTree ? "tree" : "force", nodes, edges, isTree ? new Set() : pinned);
+    } catch (e) {
+      console.warn("layout service unavailable; laying out in the browser", e);
+    }
   }
-  const n = nodes.length;
-  const live = physicsOn && n <= 400;
-  const fresh = randomize || nodes.every((x) => x.position("x") === 0 && x.position("y") === 0);
-  if (fresh) {
-    // a good starting picture from the fast force-directed layout, then live physics on top
+  if (seq !== layoutSeq) return; // a newer layout has started
+  if (pos) {
+    cy.batch(() => nodes.forEach((n) => pos[n.id()] && n.position({ x: pos[n.id()][0], y: pos[n.id()][1] })));
+  } else if (isTree) {
+    const tree = treePositions(nodes.filter((x) => x.indegree(false) === 0));
+    cy.batch(() => nodes.forEach((n) => n.position(tree.get(n.id()))));
+  } else {
+    const n = nodes.length;
     cy.layout({
       name: "cose",
       animate: false,
@@ -391,33 +421,31 @@ function layout({ randomize = false, keepView = false } = {}) {
       nodeOverlap: 30,
       componentSpacing: 80,
       gravity: 0.3,
-      numIter: 1500,
-      padding: 30,
-      randomize: true,
+      numIter: Math.max(150, Math.round(1500 - n * 2.5)),
+      randomize: pinned.size === 0,
     }).run();
-    if (!keepView) fitView();
   }
+  if (!keepView) fitView();
+  if (physicsOn) startPhysics();
+}
+
+function startPhysics() {
+  stopLayout();
+  const n = cy.nodes().length;
+  if (n > PHYSICS_MAX_NODES) return;
   running = cy.layout({
     name: "cola",
     animate: true,
-    infinite: live,
-    maxSimulationTime: 1500,
+    infinite: true,
     fit: false,
     randomize: false,
     avoidOverlap: true,
     nodeDimensionsIncludeLabels: true,
     handleDisconnected: false,
-    nodeSpacing: () => (n > 150 ? 6 : 10),
-    edgeLength: () => (n > 150 ? 60 : 80),
-    convergenceThreshold: 0.001,
+    nodeSpacing: () => 10,
+    edgeLength: () => 80,
   });
   running.run();
-  if (!keepView) {
-    // refit once physics has settled the picture, unless the user has started moving around
-    userMoved = false;
-    for (const ms of [700, 1600]) setTimeout(() => !userMoved && fitView(), ms);
-  }
-  if (!live) running.one("layoutstop", () => (running = null));
 }
 
 async function addEdges(edges, { append }) {
@@ -456,7 +484,8 @@ async function addEdges(edges, { append }) {
     }
   }
   updateLegend();
-  layout({ keepView: append && cy.nodes().length > added.nodes().length });
+  const previous = cy.nodes().not(added.nodes());
+  await layout({ keepView: append && previous.length > 0, pinned: append ? new Set(previous.map((n) => n.id())) : new Set() });
 }
 
 // long names are cut at a word boundary on the canvas; hover or select shows the whole name
@@ -955,14 +984,15 @@ async function datasetInfo() {
 async function findEndpoint() {
   const params = new URLSearchParams(location.search);
   if (params.has("local")) return null;
-  if (params.get("endpoint")) return params.get("endpoint");
+  let config = {};
   try {
     const r = await fetch("config.json", { cache: "no-store" });
-    if (r.ok) return (await r.json()).endpoint || null;
+    if (r.ok) config = await r.json();
   } catch {
     // no config: local mode
   }
-  return null;
+  if (config.layout) layoutService = new URL(config.layout, location.href).href;
+  return params.get("endpoint") || config.endpoint || null;
 }
 
 async function connectRemote(endpoint) {

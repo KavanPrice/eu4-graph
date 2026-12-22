@@ -57,11 +57,18 @@ services:
     command: ["serve-read-only", "--location", "/store", "--bind", "0.0.0.0:7878",
               "--union-default-graph", "--cors", "--timeout-s", "30"]
 
+  # Lays graphs out for the explorer with Graphviz, so the browser only draws
+  layout:
+    build: ./layout
+
   # The explorer page; nginx serves the files and passes /sparql/ to the Oxigraph server
+  # and /layout to the layout service
   web:
     image: nginx:alpine
     depends_on:
       oxigraph:
+        condition: service_started
+      layout:
         condition: service_started
     ports:
       - "${PORT:-8080}:80"
