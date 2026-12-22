@@ -321,16 +321,20 @@ function setupGraph() {
     cy.elements().remove();
     updateLegend();
   };
-  const physics = $("physics");
-  const setPhysicsLabel = () => (physics.textContent = physicsOn ? "Stop physics" : "Physics");
-  setPhysicsLabel();
-  physics.title = `Live physics in the browser, for graphs of up to ${PHYSICS_MAX_NODES} nodes`;
-  physics.onclick = () => {
+  $("physics").onclick = () => {
     physicsOn = !physicsOn;
-    setPhysicsLabel();
-    if (physicsOn) startPhysics();
+    updatePhysicsButton();
+    if (physicsOn) startPhysics(2000);
     else stopLayout();
   };
+  updatePhysicsButton();
+  // with physics on, the simulation runs while a node is dragged and stops shortly after
+  cy.on("grab", "node", () => physicsOn && startPhysics());
+  cy.on("free", "node", () => {
+    if (!physicsOn || !running) return;
+    clearTimeout(physicsTimer);
+    physicsTimer = setTimeout(stopLayout, 1500);
+  });
 }
 
 // only the types on screen, so the legend stays small
@@ -343,12 +347,15 @@ function updateLegend() {
 
 // Layout is computed on the server (Graphviz, via the layout service named in config.json) so the
 // browser only draws. Without a service, the browser lays out with a bounded number of iterations.
-// Live physics (cola) is off by default and only offered for graphs of up to 200 nodes.
+// Physics (cola) is off by default. When it's on, it runs while you drag a node (and for a moment
+// after), so neighbours follow, then sleeps: an idle graph costs nothing.
 let physicsOn = false;
+let physicsTimer = null;
 let running = null;
 let layoutService = null;
 let layoutSeq = 0;
-const PHYSICS_MAX_NODES = 200;
+const PHYSICS_MAX_NODES = 800;
+const PHYSICS_OVERLAP_MAX = 150; // above this, skip overlap avoidance, which is the expensive part
 const TREE_EDGES = new Set(["operand", "root", "condition", "argumentRef"]);
 
 // A tidy left-to-right tree: leaves take one row each, in order, and every parent sits
@@ -377,6 +384,7 @@ function treePositions(roots) {
 }
 
 function stopLayout() {
+  clearTimeout(physicsTimer);
   if (running) running.stop();
   running = null;
 }
@@ -447,26 +455,43 @@ async function layout({ keepView = false, pinned = new Set() } = {}) {
     }).run();
   }
   if (!keepView) fitView();
-  if (physicsOn) startPhysics();
+  updatePhysicsButton();
+  if (physicsOn) startPhysics(2000);
 }
 
-function startPhysics() {
-  stopLayout();
+// settleMs: stop after this long (used after a layout); without it, run until the drag ends
+function startPhysics(settleMs) {
+  clearTimeout(physicsTimer);
   const n = cy.nodes().length;
-  if (n > PHYSICS_MAX_NODES) return;
-  running = cy.layout({
-    name: "cola",
-    animate: true,
-    infinite: true,
-    fit: false,
-    randomize: false,
-    avoidOverlap: true,
-    nodeDimensionsIncludeLabels: true,
-    handleDisconnected: false,
-    nodeSpacing: () => 10,
-    edgeLength: () => 80,
-  });
-  running.run();
+  if (n === 0 || n > PHYSICS_MAX_NODES) return;
+  if (!running) {
+    const overlap = n <= PHYSICS_OVERLAP_MAX;
+    running = cy.layout({
+      name: "cola",
+      animate: true,
+      infinite: true,
+      fit: false,
+      randomize: false,
+      avoidOverlap: overlap,
+      nodeDimensionsIncludeLabels: overlap,
+      handleDisconnected: false,
+      nodeSpacing: () => 10,
+      edgeLength: () => (n > 150 ? 60 : 80),
+    });
+    running.run();
+  }
+  if (settleMs) physicsTimer = setTimeout(stopLayout, settleMs);
+}
+
+function updatePhysicsButton() {
+  const b = $("physics");
+  const n = cy.nodes().length;
+  const tooBig = n > PHYSICS_MAX_NODES;
+  b.disabled = tooBig;
+  b.textContent = physicsOn ? "Physics: on" : "Physics: off";
+  b.title = tooBig
+    ? `Physics is off for graphs of more than ${PHYSICS_MAX_NODES} nodes (this one has ${n})`
+    : "When on, dragging a node pulls its neighbours along";
 }
 
 async function addEdges(edges, { append }) {
