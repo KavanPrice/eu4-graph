@@ -2,6 +2,10 @@
 
 *An unofficial, fan-made project: not affiliated with or endorsed by Paradox Interactive.*
 
+**Live explorer:** <https://eu4graph.dev> · **SPARQL endpoint:** `https://eu4graph.dev/sparql/query`
+
+The live site holds data from EU4 1.37.5, built on 15 December 2026.
+
 Ground-truth RDF for Europa Universalis IV, built from the game files:
 
 - **Modifiers:** every modifier key, every definition in the game files that grants modifiers, the conditions under which it applies, and every piece of script (events, decisions, missions, ...) that applies a named modifier.
