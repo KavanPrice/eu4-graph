@@ -56,7 +56,10 @@ Plain HTML, CSS, and JavaScript modules in `web/`, with no build step. Every pag
 | `/` | A map, a search box for everything, and places to start | `index.html`, `home.js` |
 | `/ask` | Questions with words you can change (which modifier, country, date, event, ...), answered as a list, a map, a condition tree, or a graph. The address holds the question, so answers can be shared | `ask.html`, `ask.js`, `conditions.js` |
 | `/countries` | Every country on the map at a start date | `countries.html`, `all-countries.js` |
-| `/id/country/FRA` | A country's page, at its own identifier in the data. Any other identifier (`/id/modifier/discipline`, `/id/event/flavor_fra.3122`) leads to the question it answers, or to the explorer | `country.html`, `country.js`, `resource.html` |
+| `/religions` | Every religion, on a map and in a list | `religions.html`, `religions.js` |
+| `/ideas` | Every idea group, including all the national ones | `ideas.html`, `all-ideas.js` |
+| `/id/country/FRA`, `/id/province/183`, `/id/religion/catholic`, `/id/idea_group/FRA_ideas`, `/id/idea/estates_general` | A page for each country, province, religion, idea group, and idea, at its own identifier in the data | `country.*`, `province.*`, `religion.*`, `idea.*`, with shared pieces in `pages.js` |
+| `/id/...` | Any other identifier (`/id/modifier/discipline`, `/id/event/flavor_fra.3122`) leads to the question it answers, or to the explorer | `resource.html` |
 | `/explore` | The graph explorer and SPARQL editor. Without a server, it loads a subset of the files into Oxigraph running in the browser | `explore.html`, `explorer.js` |
 
 `site.js` holds what the pages share, `sparql.js` the queries' plumbing, and `map.js` the maps, which are drawn from province positions in the data rather than the game's map image. nginx turns the short addresses into files, so the pages need `nginx.conf` (or `deploy/fly/nginx.conf`) in front of them.

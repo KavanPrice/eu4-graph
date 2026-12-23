@@ -1,6 +1,6 @@
 // Province maps, drawn from the province positions in the data. Each province is a disc round its position, cut where it
 // meets its neighbours' discs (a Voronoi cell of limited size), so no artwork from the game is needed.
-import { ID, ask, h, svg, mute, mix } from "./site.js";
+import { ask, h, svg, hrefFor, mute, mix } from "./site.js";
 
 const RADIUS = 13.5; // in map pixels
 const SIDES = 16; // of the polygon standing in for a disc
@@ -90,6 +90,19 @@ export async function loadWorld(date) {
   return { date, provinces, cells, countries, owners: provinces.map((p) => owner.get(p.iri) || null) };
 }
 
+// The same map with religions in place of countries, so that every province is coloured by what it follows
+export async function loadFaiths(date) {
+  const [{ provinces, cells }, followed, names] = await Promise.all([
+    loadLand(),
+    ask("SELECT ?p ?r WHERE { ?p ont:religion ?r ; ont:mapX ?x }", date, [`state-${date}`, "geography"]),
+    ask("SELECT ?r ?name ?colour WHERE { ?r a ont:Religion ; rdfs:label ?name . OPTIONAL { ?r ont:colour ?colour } }", null, ["geography"]),
+  ]);
+  const faith = new Map(followed.map((r) => [r.p, r.r]));
+  const religions = new Map(names.map((r) => [r.r, { iri: r.r, name: r.name, colour: mute(r.colour), provinces: [] }]));
+  provinces.forEach((p, i) => religions.get(faith.get(p.iri))?.provinces.push(i));
+  return { date, provinces, cells, countries: religions, owners: provinces.map((p) => faith.get(p.iri) || null) };
+}
+
 // groups of touching provinces, largest first
 function clusters(world, indices) {
   const mine = new Set(indices);
@@ -117,38 +130,59 @@ const bounds = (world, indices) => {
 // ------------------------------------------------------------------ drawing
 // focus: the country the map is about. near: countries kept bright; the rest fade (with no `near`, nothing fades).
 // frame: {x1, x2, y1, y2} to show; by default the focus and what's round it. controls: zoom buttons and dragging.
-export function drawMap(world, { label, focus = null, near = null, frame = null, controls = true, fill = false }) {
-  const { cells, countries, owners } = world;
+// spot: one province to pick out (its identifier) in place of a country. opens: what a click opens, "owner" or
+// "province"; a click on the country in focus always opens the province.
+export function drawMap(world, { label, focus = null, near = null, frame = null, controls = true, fill = false, spot = null, opens = "owner", world: wholeWorld = false }) {
+  const { cells, countries, owners, provinces } = world;
+  const spotted = spot ? provinces.findIndex((p) => p.iri === spot) : -1;
   const picture = svg("svg", { role: "img", "aria-label": label, preserveAspectRatio: "xMidYMid slice" });
 
   const shade = (c) => (near && c.iri !== focus && !near.has(c.iri) ? mix(c.colour, SEA, 0.7) : c.colour);
   const unowned = [];
   owners.forEach((o, i) => o || unowned.push(i));
-  picture.append(svg("path", { d: unowned.map((i) => outline(cells[i].points)).join(""), fill: UNOWNED, stroke: UNOWNED, class: "seam" }));
+  picture.append(svg("path", { d: unowned.map((i) => outline(cells[i].points)).join(""), fill: UNOWNED, stroke: UNOWNED, class: opens === "province" ? "seam land" : "seam" }, svg("title")));
   for (const c of countries.values()) {
     if (!c.provinces.length) continue;
     const colour = shade(c);
     const path = svg("path", { d: c.provinces.map((i) => outline(cells[i].points)).join(""), fill: colour, stroke: colour, class: "seam land", "data-country": c.iri }, svg("title"));
-    path.firstChild.textContent = c.name;
     picture.append(path);
   }
   let borders = "";
   let around = "";
   cells.forEach((cell, i) => cell.beside.forEach((j, e) => {
     if (j >= 0 && j > i && owners[i] !== owners[j]) borders += segment(cell, e);
-    if (focus && owners[i] === focus && (j < 0 || owners[j] !== focus)) around += segment(cell, e);
+    if (spotted < 0 ? focus && owners[i] === focus && (j < 0 || owners[j] !== focus) : i === spotted) around += segment(cell, e);
   }));
   picture.append(svg("path", { d: borders, class: "border" }));
   if (around) picture.append(svg("path", { d: around, class: "around" }));
   const names = svg("g", { class: "names", "aria-hidden": "true" });
   picture.append(names);
+  // the province under the pointer is the one whose position is nearest
+  const under = (e) => {
+    const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(picture.getScreenCTM().inverse());
+    let best = -1;
+    let least = Infinity;
+    provinces.forEach((p, i) => {
+      const d = (p.x - at.x) ** 2 + (p.y - at.y) ** 2;
+      if (d < least) [best, least] = [i, d];
+    });
+    return best;
+  };
   picture.addEventListener("click", (e) => {
-    const iri = e.target.dataset?.country;
-    if (iri && !dragged) location.assign(`/id/country/${iri.replace(`${ID}country/`, "")}?date=${world.date}`);
+    if (dragged || !e.target.closest(".land")) return;
+    const i = under(e);
+    const iri = opens === "province" || (focus && owners[i] === focus && focus.includes("/country/")) ? provinces[i].iri : owners[i];
+    if (iri) location.assign(`${hrefFor(iri)}?date=${world.date}`);
+  });
+  picture.addEventListener("pointermove", (e) => {
+    const title = e.target.tagName === "path" && e.target.querySelector("title");
+    if (!title) return;
+    const i = under(e);
+    title.textContent = [provinces[i].name, countries.get(owners[i])?.name].filter(Boolean).join(", ");
   });
 
   // what to show
-  const home = frame || frameFor(world, focus, near);
+  const home = frame || (spotted >= 0 ? roundAbout(provinces[spotted]) : frameFor(world, focus));
   let view = null;
   const box = h("div", { class: `map${fill ? " fill" : ""}` }, picture);
 
@@ -156,17 +190,17 @@ export function drawMap(world, { label, focus = null, near = null, frame = null,
     const { clientWidth: w, clientHeight: hh } = box;
     if (!w || !hh || !view) return;
     picture.setAttribute("viewBox", `${view.cx - w / view.scale / 2} ${view.cy - hh / view.scale / 2} ${w / view.scale} ${hh / view.scale}`);
-    placeNames(world, names, { ...view, w, h: hh }, { focus, near });
+    placeNames(world, names, { ...view, w, h: hh }, { focus, near, spotted });
   };
   const reset = () => {
     const { clientWidth: w, clientHeight: hh } = box;
     if (!w || !hh) return;
     // a set frame fills the box (Home); otherwise all of it is shown
-    const fit = frame ? Math.max : Math.min;
+    const fit = frame && !wholeWorld ? Math.max : Math.min;
     const scale = fit(w / (home.x2 - home.x1), hh / (home.y2 - home.y1));
     const cy = (home.y1 + home.y2) / 2;
     // on a narrow screen a set frame keeps its left (western) side
-    view = { cx: frame ? home.x1 + w / scale / 2 : (home.x1 + home.x2) / 2, cy, scale };
+    view = { cx: frame && !wholeWorld ? home.x1 + w / scale / 2 : (home.x1 + home.x2) / 2, cy, scale };
     apply();
   };
   let touched = false;
@@ -176,11 +210,16 @@ export function drawMap(world, { label, focus = null, near = null, frame = null,
   if (controls) {
     const zoom = (by) => {
       touched = true;
-      view.scale = Math.min(20, Math.max(0.25, view.scale * by));
+      view.scale = Math.min(20, Math.max(0.1, view.scale * by));
       apply();
     };
     const button = (text, name, fn) => h("button", { type: "button", "aria-label": name, title: name, onclick: fn }, text);
     box.append(h("div.zoom", {}, button("+", "Zoom in", () => zoom(1.5)), button("−", "Zoom out", () => zoom(1 / 1.5)),
+      focus && !frame && button("World", "Show the whole world", () => {
+        touched = true;
+        view = { cx: 2816, cy: -1100, scale: Math.min(box.clientWidth / 5632, box.clientHeight / 1900) };
+        apply();
+      }),
       button("Reset", "Reset the map", () => {
         touched = false;
         reset();
@@ -235,8 +274,11 @@ function mainland(world, indices) {
   return best;
 }
 
+export const WORLD = { x1: 0, x2: 5632, y1: -2020, y2: -120 };
+const roundAbout = (p) => ({ x1: p.x - 125, x2: p.x + 125, y1: p.y - 90, y2: p.y + 90 });
+
 // A country's main block of land and the neighbours round it, but not its colonies across the sea
-function frameFor(world, focus, near) {
+function frameFor(world, focus) {
   const c = world.countries.get(focus);
   if (!c?.provinces.length) return { x1: 2690, x2: 3620, y1: -1640, y2: -1290 };
   const b = bounds(world, mainland(world, c.provinces));
@@ -253,7 +295,7 @@ function frameFor(world, focus, near) {
 }
 
 // Names go on the biggest visible countries, sized to the screen, and never on top of each other
-function placeNames(world, group, view, { focus, near }) {
+function placeNames(world, group, view, { focus, near, spotted }) {
   const x1 = view.cx - view.w / view.scale / 2;
   const y1 = view.cy - view.h / view.scale / 2;
   const visible = (i) => {
@@ -272,6 +314,10 @@ function placeNames(world, group, view, { focus, near }) {
     const textWidth = c.name.length * size * 0.52;
     if (!important && textWidth > width * 1.15) continue;
     wanted.push({ c, block, size, textWidth, rank: important * 1e6 + block.length });
+  }
+  if (spotted >= 0 && visible(spotted)) {
+    const { name } = world.provinces[spotted];
+    wanted.push({ c: { name }, block: [spotted], size: 18, textWidth: name.length * 18 * 0.52, rank: 1e9 });
   }
   wanted.sort((a, b) => b.rank - a.rank);
   const taken = [];

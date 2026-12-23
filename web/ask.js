@@ -3,7 +3,7 @@
 import { ID, ask, connect, h, svg, icon, KIND_NAMES, picker, dropdown, effect, humanise, inline, count, niceDate, byName, mute, textOn, hrefFor, pathOf,
   typeName, siteHeader, siteFooter, problem, dataPanel } from "./site.js";
 import { drawMap, loadWorld } from "./map.js";
-import { countriesOn, countryFacts, countryIri, datesOf, landText, nationalIdeas, ideasQuery, relations, tieNote } from "./countries.js";
+import { countriesOn, countryFacts, countryIri, datesOf, landText, nationalIdeas, ideasQuery, ideaTotals, relations, tieNote } from "./countries.js";
 import { conditionQuery, conditionTrees, countryNamed, renderCondition } from "./conditions.js";
 
 const $ = (id) => document.getElementById(id);
@@ -162,16 +162,7 @@ async function ideas({ country }) {
   const query = ideasQuery(`<${c}>`);
   if (!groups.length) return { ...nothing(`${name} has no ideas of its own`), note: "It uses a set shared by its culture or region, or the ordinary national ideas.", about, query };
   const body = groups.flatMap((g) => {
-    const totals = new Map();
-    for (const idea of g.ideas) {
-      for (const e of idea.effects) {
-        const t = totals.get(e.modifier) || { ...e, total: 0, from: [] };
-        t.total += e.value === "true" ? NaN : Number(e.value);
-        t.from.push(idea.name);
-        totals.set(e.modifier, t);
-      }
-    }
-    return [groups.length > 1 && h("h3", {}, g.name), table([["Modifier", "wide"], ["From"], ["In total", "right"]], [...totals.values()].map((t) => h("tr", {},
+    return [groups.length > 1 && h("h3", {}, g.name), table([["Modifier", "wide"], ["From"], ["In total", "right"]], ideaTotals(g).map((t) => h("tr", {},
       h("th", { scope: "row" }, link(t.modifier, t.modifierName)), h("td", {}, t.from.join(", ")),
       h("td.right", { class: t.total < 0 ? "effect minus" : "effect" }, Number.isNaN(t.total) ? "Yes" : effect(String(t.total), t.key, t.effectType)))))];
   });

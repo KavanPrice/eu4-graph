@@ -110,6 +110,8 @@ export function effect(value, key, effectType) {
   return `${v < 0 ? "−" : "+"}${n.toLocaleString("en-GB", { maximumFractionDigits: 3 })}${pct ? "%" : ""}`;
 }
 
+const PAGES = new Set(["country", "province", "religion", "idea", "idea_group"]);
+
 // The best page for a thing: its own page, the question it answers, or the graph explorer
 export function hrefFor(iri) {
   const path = pathOf(iri);
@@ -117,7 +119,7 @@ export function hrefFor(iri) {
   const rest = encodeURIComponent(path.slice(kind.length + 1));
   // parts of things (country/FRA/ruler/1422-10-22) have no page of their own
   if (path.split("/").length > 2) return `/explore?show=${encodeURIComponent(path)}`;
-  if (kind === "country") return `/id/country/${rest}`;
+  if (PAGES.has(kind)) return `/id/${kind}/${rest}`;
   if (kind === "modifier") return `/ask?q=grants&modifier=${rest}`;
   if (kind === "event") return `/ask?q=triggers&event=${rest}`;
   if (kind === "value") return `/ask?q=value&value=${rest}`;
@@ -360,7 +362,7 @@ export function siteSearch(input) {
 }
 
 // ------------------------------------------------------------------ header, footer, errors
-const NAV = [["ask", "/ask", "Ask"], ["countries", "/countries", "Countries"], ["explore", "/explore", "Graph explorer"], ["sparql", "/explore?sparql", "Write SPARQL"]];
+const NAV = [["ask", "/ask", "Ask"], ["countries", "/countries", "Countries"], ["religions", "/religions", "Religions"], ["ideas", "/ideas", "Ideas"], ["explore", "/explore", "Graph explorer"], ["sparql", "/explore?sparql", "Write SPARQL"]];
 
 export function siteHeader(current, { search = true } = {}) {
   const header = document.querySelector("body > header");

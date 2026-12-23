@@ -76,36 +76,74 @@ export const relationsQuery = (c) => `SELECT DISTINCT ?tie ?x ?name ?colour ?typ
 export const tieNote = (x) => x.ties.size > 0 && h("small", {}, [...x.ties].flatMap((t, i) => [i > 0 && ", ",
   t === "subject" && x.type ? h("span", {}, x.type, h("i", {}, "subject")) : t === "overlord" && x.type ? `overlord (${x.type})` : t]));
 
-// National ideas: groups whose condition names the country. A few countries have more than one set.
-export const ideasQuery = (c) => `SELECT DISTINCT ?group ?groupName ?idea ?name ?role ?index ?key ?effectType ?modifier ?modifierName ?value WHERE {
-  ?group a ont:IdeaGroup ; ont:national true ; rdfs:label ?groupName ; ont:condition/ont:references ${c} .
-  ?idea ont:partOf ?group ; rdfs:label ?name ; ont:grants ?g .
+// The ideas of the groups that `which` picks out, with what each one grants
+const ideasOf = (which) => `SELECT DISTINCT ?group ?idea ?key ?effectType ?modifier ?modifierName ?value WHERE {
+  ${which}
+  ?idea ont:partOf ?group ; ont:grants ?g .
   ?g ont:modifier ?modifier ; ont:value ?value .
   ?modifier rdfs:label ?modifierName ; ont:key ?key . OPTIONAL { ?modifier ont:effectType ?effectType }
+}`;
+// National ideas: groups whose condition names the country. A few countries have more than one set.
+const nationalTo = (c) => `?group a ont:IdeaGroup ; ont:national true ; ont:condition/ont:references ${c} .`;
+const justGroup = (iri) => `VALUES ?group { <${iri}> }`;
+export const ideasQuery = (c) => ideasOf(nationalTo(c));
+// every idea of the groups, with its name and place, including the few that grant nothing
+const membersQuery = (which) => `SELECT DISTINCT ?group ?groupName ?idea ?name ?role ?index WHERE {
+  ${which}
+  ?group rdfs:label ?groupName . ?idea ont:partOf ?group ; rdfs:label ?name .
   OPTIONAL { ?idea ont:ideaRole ?role } OPTIONAL { ?idea ont:ideaIndex ?index }
 }`;
 
-export async function nationalIdeas(tag) {
-  const rows = await ask(ideasQuery(`<${countryIri(tag)}>`));
+// An idea shared by several groups has a place in each one's list, and the data doesn't say which place is whose.
+// But every place holds one idea, so the ones with a single place settle the rest.
+function inOrder(ideas) {
+  const places = new Map();
+  const taken = new Set();
+  const byChoice = [...ideas].sort((a, b) => a.places.size - b.places.size);
+  const settle = (i) => {
+    if (i === byChoice.length) return true;
+    for (const p of byChoice[i].places) {
+      if (taken.has(p)) continue;
+      taken.add(p);
+      places.set(byChoice[i], p);
+      if (settle(i + 1)) return true;
+      taken.delete(p);
+    }
+    return false;
+  };
+  if (!settle(0)) for (const x of ideas) places.set(x, Math.min(...x.places));
+  return [...ideas].sort((a, b) => places.get(a) - places.get(b));
+}
+
+const ROLES = { traditions: ["Traditions", -1], ambition: ["Ambition", 98], bonus: ["Bonus for finishing", 99] };
+async function ideaGroups(which) {
+  const [members, grants] = await Promise.all([ask(membersQuery(which)), ask(ideasOf(which))]);
   const groups = new Map();
-  for (const r of rows) {
+  for (const r of members) {
     if (!groups.has(r.group)) groups.set(r.group, { iri: r.group, name: r.groupName, ideas: new Map() });
     const { ideas } = groups.get(r.group);
-    if (!ideas.has(r.idea)) {
-      ideas.set(r.idea, {
-        iri: r.idea,
-        name: r.role === "traditions" ? "Traditions" : r.role === "ambition" ? "Ambition" : r.name,
-        order: r.role === "traditions" ? -1 : r.role === "ambition" ? 99 : Number(r.index || 50),
-        effects: [],
-      });
-    }
-    // an idea shared by several countries has a place in each one's list, so its effects come back once for each place
-    const { effects } = ideas.get(r.idea);
-    if (!effects.some((e) => e.modifier === r.modifier)) effects.push(r);
+    if (!ideas.has(r.idea)) ideas.set(r.idea, { iri: r.idea, name: ROLES[r.role]?.[0] || r.name, places: new Set(), effects: [] });
+    ideas.get(r.idea).places.add(ROLES[r.role]?.[1] ?? Number(r.index || 50));
   }
+  for (const r of grants) groups.get(r.group)?.ideas.get(r.idea)?.effects.push(r);
   // the ordinary set comes first: its name is the shorter one ("French Ideas", "Revolutionary French Ideas")
-  return [...groups.values()].map((g) => ({ ...g, ideas: [...g.ideas.values()].sort((a, b) => a.order - b.order) }))
-    .sort((a, b) => a.name.length - b.name.length);
+  return [...groups.values()].map((g) => ({ ...g, ideas: inOrder([...g.ideas.values()]) })).sort((a, b) => a.name.length - b.name.length);
+}
+export const nationalIdeas = (tag) => ideaGroups(nationalTo(`<${countryIri(tag)}>`));
+export const oneGroup = async (iri) => (await ideaGroups(justGroup(iri)))[0];
+
+// what a group's ideas come to: [{modifier, modifierName, key, effectType, total, from}]
+export function ideaTotals(group) {
+  const totals = new Map();
+  for (const idea of group.ideas) {
+    for (const e of idea.effects) {
+      const t = totals.get(e.modifier) || { ...e, total: 0, from: [] };
+      t.total += e.value === "true" ? NaN : Number(e.value);
+      t.from.push(idea.name);
+      totals.set(e.modifier, t);
+    }
+  }
+  return [...totals.values()];
 }
 
 export const landText = (f) => `${count(f.provinces, "province")}, ${f.development.toLocaleString("en-GB")} development`;
