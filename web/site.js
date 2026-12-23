@@ -376,10 +376,15 @@ export function siteHeader(current, { search = true } = {}) {
   }
 }
 
+// shown at the foot of every page; change it in the commit that gets the new tag
+const SITE_VERSION = "1.0.0";
+
 export async function siteFooter() {
   const footer = document.querySelector("body > footer");
   const version = h("span", {});
-  footer.append(version, h("span", {}, "Unofficial fan project, not affiliated with Paradox Interactive"),
+  footer.append(version,
+    h("a", { href: `https://github.com/KavanPrice/eu4-graph/releases/tag/v${SITE_VERSION}` }, `Site v${SITE_VERSION}`),
+    h("span", {}, "Unofficial fan project, not affiliated with Paradox Interactive"),
     h("span", {}, "Modifier descriptions and formulas from the ", h("a", { href: "https://eu4.paradoxwikis.com/" }, "EU4 wiki"), ", CC BY-SA"),
     h("a", { href: "https://github.com/KavanPrice/eu4-graph" }, "Source code"));
   const c = await connect();
