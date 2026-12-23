@@ -1,5 +1,5 @@
 // Facts about a country on a date, shared by the ask and country pages
-import { ID, ask, mute, count } from "./site.js";
+import { ID, ask, h, mute, count } from "./site.js";
 
 export const countryIri = (tag) => `${ID}country/${tag}`;
 export const tagOf = (iri) => iri.replace(`${ID}country/`, "");
@@ -71,8 +71,10 @@ export const relationsQuery = (c) => `SELECT DISTINCT ?tie ?x ?name ?colour ?typ
   }
 }`;
 
-// what a neighbour is to the country: "vassal", "personal union", "ally", "overlord (tributary state)"
-export const tieText = (x) => [...x.ties].map((t) => (t === "subject" ? x.type || t : t === "overlord" && x.type ? `overlord (${x.type})` : t)).join(", ");
+// What a neighbour is to the country: "ally", "overlord (vassal)", or a kind of subject with "subject" underneath,
+// since not every kind's name (appanage, eyalet, ...) says that it is one
+export const tieNote = (x) => x.ties.size > 0 && h("small", {}, [...x.ties].flatMap((t, i) => [i > 0 && ", ",
+  t === "subject" && x.type ? h("span", {}, x.type, h("i", {}, "subject")) : t === "overlord" && x.type ? `overlord (${x.type})` : t]));
 
 // National ideas: groups whose condition names the country. A few countries have more than one set.
 export const ideasQuery = (c) => `SELECT DISTINCT ?group ?groupName ?idea ?name ?role ?index ?key ?effectType ?modifier ?modifierName ?value WHERE {

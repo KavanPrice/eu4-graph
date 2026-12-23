@@ -171,7 +171,9 @@ body > footer {
 .chips a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px 0 0; border-radius: 4px; overflow: hidden; background: var(--panel); color: var(--text); font-weight: 500; text-decoration: none; }
 .chips a::before { content: ""; align-self: stretch; width: 14px; background: var(--c); }
 .chips a:hover { background: var(--raised); }
-.chips small { font-size: 16px; color: var(--gold); }
+.chips small { font-size: 16px; line-height: 1.15; color: var(--gold); }
+.chips small span { display: inline-block; vertical-align: middle; }
+.chips small i { display: block; font-size: 14px; font-style: normal; color: var(--quiet); }
 
 /* ------------------------------------------------ ask */
 .question { padding: 28px var(--gutter) 36px; background: var(--kind, var(--list)); }
@@ -207,7 +209,7 @@ body > footer {
 #answer .chips { padding: 20px 28px; }
 #answer .chips a { background: var(--paper-2); color: var(--ink); }
 #answer .chips a:hover { background: var(--paper-rule); }
-#answer .chips small { color: var(--ink-2); }
+#answer .chips small, #answer .chips small i { color: var(--ink-2); }
 
 .filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 20px 28px 10px; }
 .filters button { min-height: 44px; padding: 0 14px; border: 2px solid var(--kind); border-radius: 4px; background: none; color: #6e3820; font-weight: 500; }

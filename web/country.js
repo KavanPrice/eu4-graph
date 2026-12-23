@@ -1,7 +1,7 @@
 // A country's page, at the country's own identifier: https://eu4graph.dev/id/country/FRA
 import { ID, ask, connect, h, icon, KIND_NAMES, picker, dropdown, effect, inline, count, niceDate, textOn, hrefFor, byName, siteHeader, siteFooter, problem, dataPanel } from "./site.js";
 import { drawMap, loadWorld } from "./map.js";
-import { countryFacts, countryIri, datesOf, nationalIdeas, relations, tieText } from "./countries.js";
+import { countryFacts, countryIri, datesOf, nationalIdeas, relations, tieNote } from "./countries.js";
 
 const page = document.getElementById("page");
 const tag = decodeURIComponent(location.pathname.split("/").pop());
@@ -92,7 +92,7 @@ function ideas(groups, name) {
 }
 
 const neighbours = (people, date) => h("section", { "aria-labelledby": "near" }, h("h2", { id: "near" }, "Neighbours and allies"),
-  people.length ? h("ul.chips", {}, people.map((x) => h("li", {}, h("a", { href: `/id/country/${x.tag}?date=${date}`, style: { "--c": x.colour } }, x.name, x.ties.size > 0 && h("small", {}, tieText(x)))))) : h("p.quiet", {}, "It borders no other country, and has no allies or subjects."));
+  people.length ? h("ul.chips", {}, people.map((x) => h("li", {}, h("a", { href: `/id/country/${x.tag}?date=${date}`, style: { "--c": x.colour } }, x.name, tieNote(x))))) : h("p.quiet", {}, "It borders no other country, and has no allies or subjects."));
 
 const provincesQuery = (c) => `SELECT ?p ?name ?tax ?production ?manpower (SAMPLE(?good) AS ?goods) WHERE {
   ?p ont:owner ${c} ; rdfs:label ?name ; ont:baseTax ?tax ; ont:baseProduction ?production ; ont:baseManpower ?manpower .
