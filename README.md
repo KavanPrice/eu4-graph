@@ -125,6 +125,13 @@ Snapshot (snapshotDate, bookmark) — one per state graph
 
 **Mechanics definitions** are stored generically: scalar fields to depth 3 become `attr:` properties named after their script path (`attr:war_goal`, `attr:badboy_factor`, `attr:attacker_peace_cost`), conditions become Conditions, and a value naming a known entity also gets an `ont:refersTo` edge.
 
+**Every IRI is an address.** A browser gets a page; a program that asks for RDF gets everything said about that thing, as Turtle, N-Triples, JSON-LD, or RDF/XML. Facts that change over time are given for 11 November 1444 unless `?date=` names another start date:
+
+```bash
+curl -H "Accept: text/turtle" https://eu4graph.dev/id/country/FRA
+curl -H "Accept: application/ld+json" "https://eu4graph.dev/id/province/151?date=1492-01-01"
+```
+
 **IRIs** use the project's domain and follow `https://eu4graph.dev/id/<kind>/<key>`, e.g. `.../id/country/FRA`, `.../id/modifier/discipline`, `.../id/province/183`. SPARQL doesn't accept `id:country/FRA`, so declare a prefix for each kind:
 
 ```sparql

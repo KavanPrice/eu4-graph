@@ -1,0 +1,15 @@
+# The pages are for reading and indexing. The explorer, one-off queries, and the other
+# start dates of each page would keep a crawler busy for no benefit.
+# The pages themselves send their queries to /sparql/query with nothing after it, which stays
+# open so that search engines can see what's on them.
+User-agent: *
+Disallow: /explore
+Disallow: /sparql/query?
+Disallow: /*?date=
+Disallow: /*&date=
+Disallow: /id/
+Allow: /id/country/
+Allow: /id/province/
+Allow: /id/religion/
+Allow: /id/idea/
+Allow: /id/idea_group/
