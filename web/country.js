@@ -1,7 +1,7 @@
 // A country's page, at the country's own identifier: https://eu4graph.dev/id/country/FRA
 import { ID, ask, connect, h, icon, KIND_NAMES, picker, dropdown, effect, inline, count, niceDate, textOn, hrefFor, byName, siteHeader, siteFooter, problem, dataPanel } from "./site.js";
 import { drawMap, loadWorld } from "./map.js";
-import { countryFacts, countryIri, datesOf, nationalIdeas, relations } from "./countries.js";
+import { countryFacts, countryIri, datesOf, nationalIdeas, relations, tieText } from "./countries.js";
 
 const page = document.getElementById("page");
 const tag = decodeURIComponent(location.pathname.split("/").pop());
@@ -92,24 +92,28 @@ function ideas(groups, name) {
 }
 
 const neighbours = (people, date) => h("section", { "aria-labelledby": "near" }, h("h2", { id: "near" }, "Neighbours and allies"),
-  people.length ? h("ul.chips", {}, people.map((x) => h("li", {}, h("a", { href: `/id/country/${x.tag}?date=${date}`, style: { "--c": x.colour } }, x.name, x.ties.size > 0 && h("small", {}, [...x.ties].join(", ")))))) : h("p.quiet", {}, "It borders no other country, and has no allies or subjects."));
+  people.length ? h("ul.chips", {}, people.map((x) => h("li", {}, h("a", { href: `/id/country/${x.tag}?date=${date}`, style: { "--c": x.colour } }, x.name, x.ties.size > 0 && h("small", {}, tieText(x)))))) : h("p.quiet", {}, "It borders no other country, and has no allies or subjects."));
 
 const provincesQuery = (c) => `SELECT ?p ?name ?tax ?production ?manpower (SAMPLE(?good) AS ?goods) WHERE {
   ?p ont:owner ${c} ; rdfs:label ?name ; ont:baseTax ?tax ; ont:baseProduction ?production ; ont:baseManpower ?manpower .
   OPTIONAL { ?p ont:tradeGood/rdfs:label ?good }
 } GROUP BY ?p ?name ?tax ?production ?manpower ORDER BY DESC(?tax + ?production + ?manpower) ?name`;
 
-function provinces(rows) {
+function provinces(rows, date) {
   const body = h("tbody", {});
-  const row = (p) => h("tr", {}, h("th", { scope: "row" }, h("a", { href: hrefFor(p.p) }, p.name)), h("td.right", {}, p.tax), h("td.right", {}, p.production), h("td.right", {}, p.manpower), h("td.right", {}, p.goods || "Unknown"));
+  const sum = (key) => rows.reduce((n, p) => n + Number(p[key]), 0);
+  const total = (p) => Number(p.tax) + Number(p.production) + Number(p.manpower);
+  const row = (p) => h("tr", {}, h("th", { scope: "row" }, h("a", { href: hrefFor(p.p) }, p.name)), h("td.right", {}, h("b", {}, total(p))), h("td.right", {}, p.tax), h("td.right", {}, p.production), h("td.right", {}, p.manpower), h("td.right", {}, p.goods || "Unknown"));
   body.append(...rows.slice(0, 6).map(row));
   const more = rows.length > 6 && h("button.outline", { type: "button", style: { "margin-top": "16px", color: "var(--gold)" } }, `Show all ${rows.length}`);
   if (more) more.addEventListener("click", () => {
     body.append(...rows.slice(6).map(row));
     more.remove();
   });
-  return h("section", { "aria-labelledby": "rich" }, h("h2", { id: "rich" }, "Richest provinces"),
-    h("div.scroll", {}, h("table", {}, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Province"), ["Tax", "Production", "Manpower", "Goods"].map((x) => h("th.right", { scope: "col" }, x)))), body)), more);
+  return h("section", { "aria-labelledby": "rich" }, h("h2", { id: "rich" }, "Most developed provinces"),
+    h("div.scroll", {}, h("table", {}, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Province"), ["Development", "Tax", "Production", "Manpower", "Goods"].map((x) => h("th.right", { scope: "col" }, x)))), body,
+      h("tfoot", {}, h("tr", {}, h("th", { scope: "row" }, rows.length === 1 ? "Its only province" : `All ${rows.length} provinces`), [sum("tax") + sum("production") + sum("manpower"), sum("tax"), sum("production"), sum("manpower")].map((n) => h("td.right", {}, n.toLocaleString("en-GB"))), h("td", {}))))), more,
+    h("p.quiet", {}, `Development is tax, production, and manpower added together. All of these, and the goods, are what the game starts with on ${niceDate(date)}. Events, decisions, and missions can change them as you play.`));
 }
 
 // ------------------------------------------------------------------ the page
@@ -134,7 +138,7 @@ async function show() {
   // a query anyone can paste elsewhere names the date's graph itself
   const data = dataPanel(() => `SELECT ?property ?value WHERE {\n  GRAPH <https://eu4graph.dev/graph/state-${date}> {\n    <${ID}country/${tag}> ?property ?value\n  }\n}`);
   page.replaceChildren(top(f, dates.filter((d) => all.includes(d)), map), ask_,
-    h("div.two", {}, ideas(groups, f.name), f.exists && h("div", {}, neighbours(people, date), provinces(rich))),
+    h("div.two", {}, ideas(groups, f.name), f.exists && h("div", {}, neighbours(people, date), provinces(rich, date))),
     h("section.foot", { "aria-labelledby": "data" }, h("div", {}, h("h2", { id: "data" }, "The data behind this page"), h("div", {}, data.button, " ", h("a.outline", { href: `/explore?show=country/${tag}${f.exists ? `&date=${date}` : ""}` }, "Open in graph explorer"))), data.panel));
 }
 

@@ -334,6 +334,9 @@ th.wide { width: 50%; }
 .two thead th { color: var(--quiet); }
 .two tbody th a { color: var(--text); }
 .two .quiet { color: var(--quiet); }
+.two tfoot th, .two tfoot td { border-bottom: 0; font-weight: 700; text-align: right; }
+.two tfoot th { text-align: left; }
+.two table + *, .two .scroll ~ .quiet { margin-top: 14px; }
 .foot { padding: 0 var(--gutter) 48px; }
 .foot > div:first-child { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding-top: 24px; border-top: 1px solid var(--rule); }
 .foot .outline { color: var(--gold); }

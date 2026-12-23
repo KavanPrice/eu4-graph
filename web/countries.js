@@ -52,19 +52,27 @@ export async function relations(tag, date) {
     const x = all.get(r.x) || { iri: r.x, tag: tagOf(r.x), name: r.name, colour: mute(r.colour), ties: new Set(), borders: false };
     if (r.tie === "border") x.borders = true;
     else x.ties.add(r.tie);
+    if (r.type) x.type = r.type.toLowerCase();
     all.set(r.x, x);
   }
   const order = (x) => (x.ties.has("overlord") ? 0 : x.ties.has("subject") ? 1 : x.ties.has("ally") ? 2 : 3);
   return [...all.values()].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name, "en"));
 }
 
-export const relationsQuery = (c) => `SELECT ?tie ?x ?name ?colour WHERE {
+export const relationsQuery = (c) => `SELECT DISTINCT ?tie ?x ?name ?colour ?type WHERE {
   { ${c} ont:bordersCountry ?x BIND("border" AS ?tie) }
   UNION { ${c} ont:overlordOf ?x BIND("subject" AS ?tie) }
   UNION { ?x ont:overlordOf ${c} BIND("overlord" AS ?tie) }
   UNION { ${c} ont:alliedWith ?x BIND("ally" AS ?tie) }
   ?x rdfs:label ?name . OPTIONAL { ?x ont:colour ?colour }
+  OPTIONAL {
+    { ?relation ont:overlord ${c} ; ont:subject ?x } UNION { ?relation ont:subject ${c} ; ont:overlord ?x }
+    ?relation ont:subjectType/rdfs:label ?type
+  }
 }`;
+
+// what a neighbour is to the country: "vassal", "personal union", "ally", "overlord (tributary state)"
+export const tieText = (x) => [...x.ties].map((t) => (t === "subject" ? x.type || t : t === "overlord" && x.type ? `overlord (${x.type})` : t)).join(", ");
 
 // National ideas: groups whose condition names the country. A few countries have more than one set.
 export const ideasQuery = (c) => `SELECT DISTINCT ?group ?groupName ?idea ?name ?role ?index ?key ?effectType ?modifier ?modifierName ?value WHERE {

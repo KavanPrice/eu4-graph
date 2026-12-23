@@ -3,7 +3,7 @@
 import { ID, ask, connect, h, svg, icon, KIND_NAMES, picker, dropdown, effect, humanise, inline, count, niceDate, byName, mute, textOn, hrefFor, pathOf,
   typeName, siteHeader, siteFooter, problem, dataPanel } from "./site.js";
 import { drawMap, loadWorld } from "./map.js";
-import { countriesOn, countryFacts, countryIri, datesOf, landText, nationalIdeas, ideasQuery, relations } from "./countries.js";
+import { countriesOn, countryFacts, countryIri, datesOf, landText, nationalIdeas, ideasQuery, relations, tieText } from "./countries.js";
 import { conditionQuery, conditionTrees, countryNamed, renderCondition } from "./conditions.js";
 
 const $ = (id) => document.getElementById(id);
@@ -216,13 +216,12 @@ async function onMap(state, choose, say, note) {
   };
 }
 
-const tie = (x) => [...x.ties].join(", ");
 async function borders(state) {
-  const a = await onMap(state, (x) => x.borders, (list, name) => (list.length ? `${count(list.length, "country borders", "countries border")} ${name}` : `No country borders ${name}`), tie);
+  const a = await onMap(state, (x) => x.borders, (list, name) => (list.length ? `${count(list.length, "country borders", "countries border")} ${name}` : `No country borders ${name}`), tieText);
   return { query: `SELECT ?neighbour ?name WHERE {\n  <${countryIri(state.country)}> ont:bordersCountry ?neighbour .\n  ?neighbour rdfs:label ?name\n}`, ...a };
 }
 async function friends(state) {
-  const a = await onMap(state, (x) => x.ties.size > 0, (list, name) => (list.length ? `${name} has ties to ${count(list.length, "country", "countries")}` : `${name} has no allies, subjects, or overlord`), tie);
+  const a = await onMap(state, (x) => x.ties.size > 0, (list, name) => (list.length ? `${name} has ties to ${count(list.length, "country", "countries")}` : `${name} has no allies, subjects, or overlord`), tieText);
   const c = `<${countryIri(state.country)}>`;
   return { query: `SELECT ?tie ?country ?name WHERE {\n  { ${c} ont:alliedWith ?country BIND("ally" AS ?tie) }\n  UNION { ${c} ont:overlordOf ?country BIND("subject" AS ?tie) }\n  UNION { ?country ont:overlordOf ${c} BIND("overlord" AS ?tie) }\n  ?country rdfs:label ?name\n}`, ...a };
 }
