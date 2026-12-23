@@ -145,6 +145,34 @@ const labelOf = (iri) => {
 };
 
 // ------------------------------------------------------------------ graph
+// Cytoscape sizes its canvas in whole CSS pixels. At any browser zoom but 100%, those don't line up with the screen's
+// own pixels, so the browser stretches the drawing by a fraction of a pixel and smears it. Here the canvas covers an
+// exact number of screen pixels, starting on one.
+function matchScreenPixels() {
+  const renderer = cy.renderer();
+  const original = renderer.matchCanvasSize;
+  let box = null;
+  let ratio = 0;
+  renderer.getPixelRatio = () => window.devicePixelRatio || 1;
+  renderer.matchCanvasSize = (container) => {
+    const now = renderer.findContainerClientCoords(); // a new array each time the graph's place or size changes
+    if (now === box && ratio === renderer.getPixelRatio()) return;
+    box = now;
+    ratio = renderer.getPixelRatio();
+    renderer.canvasWidth = null; // or the original may decide there's nothing to do
+    original.call(renderer, container);
+    const { left, top, right, bottom } = container.getBoundingClientRect();
+    const [x, y] = [Math.round(left * ratio), Math.round(top * ratio)];
+    const [w, h] = [Math.floor(right * ratio + 0.05) - x, Math.floor(bottom * ratio) - y];
+    const { canvasContainer, canvases, bufferCanvases } = renderer.data;
+    Object.assign(canvasContainer.style, { left: `${x / ratio - left}px`, top: `${y / ratio - top}px` });
+    for (const c of [canvasContainer, ...canvases, ...bufferCanvases]) Object.assign(c.style, { width: `${w / ratio}px`, height: `${h / ratio}px` });
+    for (const c of canvases) Object.assign(c, { width: w, height: h });
+    renderer.canvasWidth = w;
+    renderer.canvasHeight = h;
+  };
+}
+
 // Cytoscape draws each label once at a round-numbered size, then shrinks that picture to fit the zoom, which blurs it.
 // Drawing straight to the screen keeps text sharp, but takes longer, so a big graph uses the pictures while it's moving.
 const QUICK_WHEN_MOVING = 150; // nodes
@@ -176,9 +204,7 @@ function drawSharply() {
 function setupGraph() {
   cy = cytoscape({
     container: $("graph"),
-    // cheaper drawing: no motion blur, and at most 2x pixel density
     motionBlur: false,
-    pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     style: [
       {
         selector: "node",
@@ -240,6 +266,7 @@ function setupGraph() {
       { selector: "edge.faded", style: { opacity: 0.15 } },
     ],
   });
+  matchScreenPixels();
   drawSharply();
   window.explorer = { cy };
 
