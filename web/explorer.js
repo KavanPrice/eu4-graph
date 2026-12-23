@@ -145,12 +145,39 @@ const labelOf = (iri) => {
 };
 
 // ------------------------------------------------------------------ graph
+// Cytoscape draws each label once at a round-numbered size, then shrinks that picture to fit the zoom, which blurs it.
+// Drawing straight to the screen keeps text sharp, but takes longer, so a big graph uses the pictures while it's moving.
+const QUICK_WHEN_MOVING = 150; // nodes
+function drawSharply() {
+  const renderer = cy.renderer();
+  const pictures = { layered: renderer.drawLayeredElements, cached: renderer.drawCachedElements };
+  let moving = false;
+  let rest = null;
+  const draw = (kind) => function (context, elements, ratio, extent) {
+    if (moving) return pictures[kind].call(renderer, context, elements, ratio, extent);
+    for (const e of elements) {
+      const b = e.boundingBox();
+      if (!extent || (b.x1 <= extent.x2 && b.x2 >= extent.x1 && b.y1 <= extent.y2 && b.y2 >= extent.y1)) renderer.drawElement(context, e);
+    }
+  };
+  renderer.drawLayeredElements = draw("layered");
+  renderer.drawCachedElements = draw("cached");
+  cy.on("viewport position", () => {
+    if (cy.nodes().length <= QUICK_WHEN_MOVING) return;
+    moving = true;
+    clearTimeout(rest);
+    rest = setTimeout(() => {
+      moving = false;
+      cy.forceRender();
+    }, 140);
+  });
+}
+
 function setupGraph() {
   cy = cytoscape({
     container: $("graph"),
-    // cheaper drawing: no motion blur, labels hidden while panning and zooming, and at most 2x pixel density
+    // cheaper drawing: no motion blur, and at most 2x pixel density
     motionBlur: false,
-    hideLabelsOnViewport: true,
     pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     style: [
       {
@@ -213,6 +240,7 @@ function setupGraph() {
       { selector: "edge.faded", style: { opacity: 0.15 } },
     ],
   });
+  drawSharply();
   window.explorer = { cy };
 
   cy.on("tap", "node", (e) => select(e.target.id()).catch(showError));
